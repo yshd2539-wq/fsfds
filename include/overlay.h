@@ -26,13 +26,20 @@ public:
     int width()  const { return width_; }
     int height() const { return height_; }
 
-    // Returns true if overlay window is foreground (or target is)
+    // True when the overlay or the game itself owns the foreground. Gates
+    // SendInput, so it must be false whenever the user is in another app.
     bool is_active() const;
 
-    // Stream-proof: window not captured by screen-capture APIs
-    void set_stream_proof(bool on);
+    // Excludes the window from screen capture. False = the OS refused
+    // (needs Win10 2004+), in which case the overlay IS capturable.
+    bool set_stream_proof(bool on);
+    bool stream_proof() const { return stream_proof_; }
+
+    // Set once WM_QUIT arrives; the main loop should exit rather than retry.
+    bool quit_requested() const { return quit_requested_; }
 
     bool ready() const { return device_ != nullptr; }
+    bool device_lost() const { return device_lost_; }
 
     // Expose overlay HWND so callers can toggle WS_EX_TRANSPARENT on menu open
     HWND hwnd() const { return hwnd_overlay_; }
@@ -61,6 +68,7 @@ private:
     int height_ = 1080;
     float dpi_scale_ = 1.0f;
 
-    bool stream_proof_ = false;
-    bool device_lost_  = false;
+    bool stream_proof_   = false;
+    bool device_lost_    = false;
+    bool quit_requested_ = false;
 };

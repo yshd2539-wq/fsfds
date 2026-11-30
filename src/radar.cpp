@@ -10,7 +10,11 @@
 static constexpr float PI = 3.14159265f;
 
 static ImU32 to_imcol(const ColourRGBA& c) {
-    return IM_COL32((int)(c.r*255),(int)(c.g*255),(int)(c.b*255),(int)(c.a*255));
+    auto ch = [](float v) -> int {
+        int i = (int)(v * 255.f + 0.5f);
+        return i < 0 ? 0 : (i > 255 ? 255 : i);
+    };
+    return IM_COL32(ch(c.r), ch(c.g), ch(c.b), ch(c.a));
 }
 
 void radar_draw(const std::vector<PlayerData>& players,
@@ -20,6 +24,12 @@ void radar_draw(const std::vector<PlayerData>& players,
 {
     auto& cfg = Config::get().radar;
     if (!cfg.enabled) return;
+
+    // Everything here is positioned relative to the local player. Without a
+    // valid one the blips would all be plotted from world origin, which puts
+    // them nowhere near the right place — better to draw nothing.
+    if (!local.is_valid || !cam.is_valid) return;
+    if (cfg.range < 1.f || cfg.size < 1.f) return; // range is a divisor below
 
     auto* dl   = ImGui::GetBackgroundDrawList();
     float size = cfg.size;
@@ -43,7 +53,7 @@ void radar_draw(const std::vector<PlayerData>& players,
         Quat q = cam.rotation;
         float siny = 2.f*(q.w*q.y + q.x*q.z);
         float cosy = 1.f - 2.f*(q.y*q.y + q.z*q.z);
-        cam_yaw = std::atan2f(siny, cosy); // radians, Y-axis
+        cam_yaw = std::atan2(siny, cosy); // radians, Y-axis
     }
 
     // Helper: world offset → radar pixel
@@ -51,8 +61,8 @@ void radar_draw(const std::vector<PlayerData>& players,
         float dx = wpos.x - local.position.x;
         float dz = wpos.z - local.position.z;
         // Rotate by negative cam yaw so forward is up on radar
-        float cos_y = std::cosf(-cam_yaw);
-        float sin_y = std::sinf(-cam_yaw);
+        float cos_y = std::cos(-cam_yaw);
+        float sin_y = std::sin(-cam_yaw);
         float rx = dx * cos_y - dz * sin_y;
         float rz = dx * sin_y + dz * cos_y;
         // Scale to radar pixels

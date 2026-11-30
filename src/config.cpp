@@ -1,6 +1,7 @@
 #include "config.h"
 #include <nlohmann/json.hpp>
 #include <fstream>
+#include <cmath>
 
 using json = nlohmann::json;
 
@@ -93,13 +94,24 @@ bool Config::load(const std::string& path) {
 
     if (j.contains("aim")) {
         auto& a = j["aim"];
-        safe_get(a, "enabled",   aim.enabled);
-        safe_get(a, "hold_key",  aim.hold_key);
-        safe_get(a, "fov",       aim.fov);
-        safe_get(a, "smoothing", aim.smoothing);
-        safe_get(a, "jitter_x",  aim.jitter_x);
-        safe_get(a, "jitter_y",  aim.jitter_y);
-        safe_get(a, "vis_check", aim.vis_check);
+        safe_get(a, "enabled",      aim.enabled);
+        safe_get(a, "hold_key",     aim.hold_key);
+        safe_get(a, "fov",          aim.fov);
+        safe_get(a, "smoothing",    aim.smoothing);
+        safe_get(a, "jitter_x",     aim.jitter_x);
+        safe_get(a, "jitter_y",     aim.jitter_y);
+        safe_get(a, "max_distance", aim.max_distance);
+        safe_get(a, "max_move_px",  aim.max_move_px);
+        safe_get(a, "target_dead",  aim.target_dead);
+        safe_get(a, "vis_check",    aim.vis_check);
+    }
+
+    if (j.contains("view")) {
+        auto& v = j["view"];
+        safe_get(v, "camera_fov",          view.camera_fov);
+        safe_get(v, "near_z",              view.near_z);
+        safe_get(v, "far_z",               view.far_z);
+        safe_get(v, "invert_camera_quat",  view.invert_camera_quat);
     }
 
     if (j.contains("radar")) {
@@ -120,11 +132,69 @@ bool Config::load(const std::string& path) {
         auto& o = j["overlay"];
         safe_get(o, "stream_proof", overlay.stream_proof);
         safe_get(o, "font_scale",   overlay.font_scale);
-        safe_get(o, "show_fps",     overlay.show_fps);
         safe_get(o, "hotkey_menu",  overlay.hotkey_menu);
     }
 
+    sanitize();
     return true;
+}
+
+// A hand-edited or half-written config must not be able to put the tool in a
+// state where it divides by zero, draws nothing, or sends a 4000 px mouse jump.
+// Everything that reaches a divisor, a loop bound or SendInput gets clamped here.
+void Config::sanitize() {
+    auto clampf = [](float& v, float lo, float hi, float fallback) {
+        if (!std::isfinite(v)) { v = fallback; return; }
+        if (v < lo) v = lo;
+        if (v > hi) v = hi;
+    };
+    auto clamp_col = [&](ColourRGBA& c) {
+        clampf(c.r, 0.f, 1.f, 1.f); clampf(c.g, 0.f, 1.f, 1.f);
+        clampf(c.b, 0.f, 1.f, 1.f); clampf(c.a, 0.f, 1.f, 1.f);
+    };
+
+    clampf(view.camera_fov, 20.f,  150.f,  60.f);
+    clampf(view.near_z,     0.01f, 10.f,   0.3f);
+    clampf(view.far_z,      50.f,  100000.f, 2000.f);
+    if (view.far_z <= view.near_z) { view.near_z = 0.3f; view.far_z = 2000.f; }
+
+    clampf(esp.box_thickness,   0.5f, 8.f,  1.5f);
+    clampf(esp.corner_len_frac, 0.05f, 0.5f, 0.25f);
+    clampf(esp.max_distance,    1.f,  5000.f, 300.f);
+    clamp_col(esp.col_visible);   clamp_col(esp.col_invisible);
+    clamp_col(esp.col_dead);      clamp_col(esp.col_in_vehicle);
+    clamp_col(esp.col_skeleton);  clamp_col(esp.col_snapline);
+    clamp_col(esp.col_fov_circle);
+
+    clampf(vehicle_esp.box_thickness,   0.5f, 8.f,  1.5f);
+    clampf(vehicle_esp.corner_len_frac, 0.05f, 0.5f, 0.20f);
+    clampf(vehicle_esp.max_distance,    1.f,  5000.f, 400.f);
+    clamp_col(vehicle_esp.col_moving); clamp_col(vehicle_esp.col_parked);
+    clamp_col(vehicle_esp.col_arrow);
+
+    clampf(loot_esp.max_distance, 1.f, 5000.f, 150.f);
+    if (loot_esp.max_items < 1)    loot_esp.max_items = 1;
+    if (loot_esp.max_items > 512)  loot_esp.max_items = 512;
+    clamp_col(loot_esp.col_loot);
+
+    clampf(aim.fov,          0.5f, 90.f,   8.f);
+    clampf(aim.smoothing,    1.f,  200.f,  12.f);
+    clampf(aim.jitter_x,     0.f,  10.f,   0.3f);
+    clampf(aim.jitter_y,     0.f,  10.f,   0.2f);
+    clampf(aim.max_distance, 1.f,  5000.f, 300.f);
+    clampf(aim.max_move_px,  1.f,  200.f,  18.f);
+    if (aim.hold_key <= 0 || aim.hold_key > 0xFE) aim.hold_key = VK_RBUTTON;
+
+    // range is a divisor in the radar projection
+    clampf(radar.range, 10.f,  5000.f, 200.f);
+    clampf(radar.size,  60.f,  1200.f, 200.f);
+    clampf(radar.pos_x, 0.f,   20000.f, 20.f);
+    clampf(radar.pos_y, 0.f,   20000.f, 20.f);
+    clamp_col(radar.col_player); clamp_col(radar.col_vehicle); clamp_col(radar.col_self);
+
+    clampf(overlay.font_scale, 0.5f, 3.f, 1.f);
+    if (overlay.hotkey_menu <= 0 || overlay.hotkey_menu > 0xFE)
+        overlay.hotkey_menu = VK_INSERT;
 }
 
 // ── Save ─────────────────────────────────────────────────────────────────────
@@ -188,13 +258,23 @@ bool Config::save(const std::string& path) const {
     };
 
     j["aim"] = {
-        {"enabled",   aim.enabled},
-        {"hold_key",  aim.hold_key},
-        {"fov",       aim.fov},
-        {"smoothing", aim.smoothing},
-        {"jitter_x",  aim.jitter_x},
-        {"jitter_y",  aim.jitter_y},
-        {"vis_check", aim.vis_check},
+        {"enabled",      aim.enabled},
+        {"hold_key",     aim.hold_key},
+        {"fov",          aim.fov},
+        {"smoothing",    aim.smoothing},
+        {"jitter_x",     aim.jitter_x},
+        {"jitter_y",     aim.jitter_y},
+        {"max_distance", aim.max_distance},
+        {"max_move_px",  aim.max_move_px},
+        {"target_dead",  aim.target_dead},
+        {"vis_check",    aim.vis_check},
+    };
+
+    j["view"] = {
+        {"camera_fov",         view.camera_fov},
+        {"near_z",             view.near_z},
+        {"far_z",              view.far_z},
+        {"invert_camera_quat", view.invert_camera_quat},
     };
 
     j["radar"] = {
@@ -213,7 +293,6 @@ bool Config::save(const std::string& path) const {
     j["overlay"] = {
         {"stream_proof", overlay.stream_proof},
         {"font_scale",   overlay.font_scale},
-        {"show_fps",     overlay.show_fps},
         {"hotkey_menu",  overlay.hotkey_menu},
     };
 

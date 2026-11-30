@@ -1,29 +1,53 @@
 {
     "profile_name": "default",
+    "view": {
+        "camera_fov": 60.0,
+        "near_z": 0.3,
+        "far_z": 2000.0,
+        "invert_camera_quat": false
+    },
     "esp": {
         "enabled": true,
         "box": true,
+        "box_corner_style": true,
+        "box_fill": false,
+        "box_thickness": 1.5,
+        "corner_len_frac": 0.25,
         "skeleton": true,
         "name": true,
         "distance": true,
         "snapline": false,
+        "health_bar": false,
+        "armor_bar": true,
+        "in_vehicle_icon": true,
+        "show_dead": true,
+        "aim_fov_circle": true,
         "visibility_check": true,
         "max_distance": 300.0,
-        "col_visible":   [0.0, 1.0, 0.0, 1.0],
-        "col_invisible": [1.0, 0.0, 0.0, 1.0],
-        "col_dead":      [0.5, 0.5, 0.5, 0.6]
+        "col_visible":    [0.0, 1.0, 0.4, 1.0],
+        "col_invisible":  [1.0, 0.3, 0.1, 1.0],
+        "col_dead":       [0.45, 0.45, 0.45, 0.6],
+        "col_in_vehicle": [0.9, 0.8, 0.1, 1.0],
+        "col_skeleton":   [1.0, 1.0, 1.0, 0.6],
+        "col_snapline":   [1.0, 1.0, 1.0, 0.4],
+        "col_fov_circle": [1.0, 1.0, 1.0, 0.3]
     },
     "vehicle_esp": {
         "enabled": true,
         "box": true,
-        "heading_shade": true,
+        "box_corner_style": true,
+        "box_thickness": 1.5,
+        "corner_len_frac": 0.2,
+        "heading_arrow": true,
         "tracer": false,
         "speed": true,
         "engine_state": true,
-        "driver_name": true,
+        "driver_name": false,
+        "show_distance": true,
         "max_distance": 400.0,
         "col_moving": [1.0, 0.8, 0.0, 1.0],
-        "col_parked": [0.6, 0.6, 1.0, 0.8]
+        "col_parked": [0.55, 0.65, 1.0, 0.9],
+        "col_arrow":  [1.0, 0.6, 0.0, 1.0]
     },
     "loot_esp": {
         "enabled": true,
@@ -36,11 +60,14 @@
     },
     "aim": {
         "enabled": true,
-        "hold_key": 5,
+        "hold_key": 2,
         "fov": 8.0,
         "smoothing": 12.0,
         "jitter_x": 0.3,
         "jitter_y": 0.2,
+        "max_distance": 300.0,
+        "max_move_px": 18.0,
+        "target_dead": false,
         "vis_check": true
     },
     "radar": {
@@ -58,7 +85,6 @@
     "overlay": {
         "stream_proof": true,
         "font_scale": 1.0,
-        "show_fps": false,
         "hotkey_menu": 45
     }
 }

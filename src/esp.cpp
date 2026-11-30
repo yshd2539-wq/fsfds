@@ -1,14 +1,10 @@
-// esp.cpp — Gaster_rr ESP rendering
-// Catalog: 2026.11.23.11.50.55
+// ESP drawing. Catalog 2026.11.23.11.50.55
 //
-// EAC VECTOR TABLE:
-//   - Handle rights:   PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ  (read-only)
-//   - WriteProcessMemory: NEVER
-//   - Thread creation:    NONE in game process
-//   - Overlay surface:    Own D3D11 swapchain, transparent layered window — not injected
-//   - EAC read surface:   0 (pure ImGui draw calls on own overlay, no game hooks)
+// EAC surface: none. Reads come in as a snapshot from entity_reader; this file
+// only issues ImGui draw calls on our own swapchain. No writes, no injection,
+// no hooks in the game process.
 //
-// All height/width constants labeled [UNCALIBRATED] — calibrate vs real model in-game.
+// Model dimensions below are all guesses until measured in-game.
 
 #include "entity_reader.h"
 #include "config.h"
@@ -17,6 +13,7 @@
 
 #include <imgui.h>
 #include <cstdio>
+#include <cstdarg>
 #include <cstring>
 #include <cmath>
 #include <algorithm>
@@ -26,19 +23,63 @@
 //  Utility
 // ═══════════════════════════════════════════════════════════════════════════════
 
+// Clamped: a hand-edited config with a component > 1 would otherwise wrap round
+// inside IM_COL32 and come out as a different colour entirely.
 static inline ImU32 to_imcol(const ColourRGBA& c, float alpha_mul = 1.f) {
-    return IM_COL32(
-        (int)(c.r * 255),
-        (int)(c.g * 255),
-        (int)(c.b * 255),
-        (int)(c.a * alpha_mul * 255));
+    auto ch = [](float v) -> int {
+        int i = (int)(v * 255.f + 0.5f);
+        return i < 0 ? 0 : (i > 255 ? 255 : i);
+    };
+    return IM_COL32(ch(c.r), ch(c.g), ch(c.b), ch(c.a * alpha_mul));
 }
 
-// Clamp a screen Vec2 to a reasonable range (guard against NaN/inf from bad reads)
+// NaN/inf from a bad read, or coordinates so far off-screen that ImGui would
+// chew through them for nothing.
 static inline bool screen_valid(Vec2 s, float sw, float sh) {
     return std::isfinite(s.x) && std::isfinite(s.y)
         && s.x > -4096.f && s.x < sw + 4096.f
         && s.y > -4096.f && s.y < sh + 4096.f;
+}
+
+// ── Label builder ─────────────────────────────────────────────────────────────
+// The old pattern was:
+//     if (off > 0) buf[off++] = ' ';
+//     off += snprintf(buf + off, sizeof(buf) - off, ...);
+// snprintf returns what it *would* have written, so on truncation off runs past
+// the buffer, `sizeof(buf) - off` underflows to a huge size_t, and the next call
+// writes off the end of the stack frame. This keeps the cursor honest instead.
+struct Label {
+    char  buf[192];
+    size_t len = 0;
+    Label() { buf[0] = '\0'; }
+
+    bool empty() const { return len == 0; }
+    const char* c_str() const { return buf; }
+
+    void sep(char c = ' ') {
+        if (len == 0 || len + 1 >= sizeof(buf)) return;
+        buf[len++] = c;
+        buf[len]   = '\0';
+    }
+
+    void addf(const char* fmt, ...) {
+        if (len + 1 >= sizeof(buf)) return;
+        va_list ap;
+        va_start(ap, fmt);
+        int n = vsnprintf(buf + len, sizeof(buf) - len, fmt, ap);
+        va_end(ap);
+        if (n < 0) { buf[len] = '\0'; return; }
+        size_t room = sizeof(buf) - len - 1;
+        len += ((size_t)n > room) ? room : (size_t)n;  // clamp, never overrun
+        buf[len] = '\0';
+    }
+};
+
+// text with a 1px shadow, centred on cx
+static void draw_label(ImDrawList* dl, float cx, float y, const char* text, ImU32 col) {
+    ImVec2 ts = ImGui::CalcTextSize(text);
+    dl->AddText({ cx - ts.x * 0.5f + 1.f, y + 1.f }, IM_COL32(0, 0, 0, 180), text);
+    dl->AddText({ cx - ts.x * 0.5f,       y       }, col, text);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -78,11 +119,8 @@ static void draw_player_box(ImDrawList* dl,
     ImVec2 tl = { box_cx - box_w, head_sy };
     ImVec2 br = { box_cx + box_w, feet_sy };
 
-    if (cfg.box_fill) {
-        dl->AddRectFilled(tl, br, to_imcol({col == 0 ? 0.f : 0.f, 0.f, 0.f, 0.08f}));
-        // translucent black fill regardless of colour — subtle depth cue
-        dl->AddRectFilled(tl, br, (col & 0x00FFFFFF) | 0x14000000); // col at 8% alpha
-    }
+    if (cfg.box_fill)
+        dl->AddRectFilled(tl, br, (col & 0x00FFFFFF) | 0x14000000); // box colour at ~8%
 
     float lx = (br.x - tl.x) * cfg.corner_len_frac;
     float ly = (br.y - tl.y) * cfg.corner_len_frac;
@@ -202,7 +240,7 @@ static void draw_arrow(ImDrawList* dl,
 {
     float dx = tip.x - origin.x;
     float dy = tip.y - origin.y;
-    float len = std::sqrtf(dx*dx + dy*dy);
+    float len = std::sqrt(dx*dx + dy*dy);
     if (len < 1.f) return;
     float nx = -dy / len, ny = dx / len; // perpendicular
     // Arrowhead triangle: tip + two base points
@@ -216,72 +254,57 @@ static void draw_arrow(ImDrawList* dl,
 // ═══════════════════════════════════════════════════════════════════════════════
 //  FOV circle (aimbot visual)
 // ═══════════════════════════════════════════════════════════════════════════════
-// Drawn once, centered on crosshair. fov_px is the radius in screen pixels.
-// [UNCALIBRATED] fov_px mirrors aim.cpp FOV calculation — must use same CAMERA_FOV_DEG.
-static constexpr float FOV_CIRCLE_CAMERA_FOV_DEG = 60.f; // [UNCALIBRATED] — mirror aim.cpp
+// Shares aim_fov_to_px() with the aimbot so the ring always matches where the
+// aim actually locks. It used to keep its own copy of the camera FOV, which
+// drifted out of step with aim.cpp the moment either was calibrated.
+float aim_fov_to_px(float fov_deg, float screen_h); // aim.cpp
 
 static void draw_fov_circle(ImDrawList* dl, float cx, float cy, float sh,
                              float aim_fov_deg, const EspConfig& cfg)
 {
     if (!cfg.aim_fov_circle) return;
-    // fov_px: same formula as aim.cpp fov_to_px()
-    float tan_aim = std::tanf(aim_fov_deg * (3.14159265f / 180.f) * 0.5f);
-    float tan_cam = std::tanf(FOV_CIRCLE_CAMERA_FOV_DEG * (3.14159265f / 180.f) * 0.5f);
-    float fov_px  = tan_aim / tan_cam * sh * 0.5f;
-    if (fov_px < 2.f || fov_px > sh * 2.f) return;
-
-    ImU32 col = to_imcol(cfg.col_fov_circle);
-    dl->AddCircle({ cx, cy }, fov_px, col, 64, 1.0f);
+    float fov_px = aim_fov_to_px(aim_fov_deg, sh);
+    if (!std::isfinite(fov_px) || fov_px < 2.f || fov_px > sh * 2.f) return;
+    dl->AddCircle({ cx, cy }, fov_px, to_imcol(cfg.col_fov_circle), 64, 1.0f);
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-//  Player ESP
-// ═══════════════════════════════════════════════════════════════════════════════
-// EAC vector: read-only — all data from memory snapshot. No process writes.
+// ── Player ESP ────────────────────────────────────────────────────────────────
+// Box runs from player origin (feet) to origin + head height, projected; its
+// half-width is a fraction of the resulting screen height.
 //
-// Player box coordinate system:
-//   head_w: world position of top of head (player origin + HEAD_HEIGHT_M)
-//   feet_w: world position of feet        (player origin)
-//   box_w : half-width of bounding box in screen pixels (derived from box height)
-//
-// Color logic:
-//   - in_vehicle && cfg.in_vehicle_icon → col_in_vehicle
-//   - is_dead                           → col_dead (if cfg.show_dead)
-//   - otherwise                         → col_visible  (we can't tell visibility
-//                                          from outside without LOS ray — no writes)
-//   NOTE: col_invisible would require a line-of-sight check that we cannot do
-//   externally without a game write (e.g. physics query). Stub is left here;
-//   it currently uses col_visible for all alive players. If a flag is later
-//   derived from the game state (e.g. server-reported visibility), wire it here.
+// col_invisible is never used: deciding whether a player is actually visible
+// needs a line-of-sight query, and that means poking the game's physics — a
+// write. Not worth a ban, so every live player gets col_visible.
 static constexpr float PLAYER_HEAD_HEIGHT_M  = 1.72f; // [UNCALIBRATED]
-static constexpr float PLAYER_BOX_WIDTH_FRAC = 0.38f; // box half-width as frac of height [UNCALIBRATED]
+static constexpr float PLAYER_BOX_WIDTH_FRAC = 0.38f; // [UNCALIBRATED]
 
 void esp_draw_players(const std::vector<PlayerData>& players,
                       const PlayerData& local,
                       const CameraData& cam,
                       const Matrix4x4& view_proj)
 {
-    (void)cam; // LOS check requires write-access to process — EAC-unsafe; deferred
     auto& cfg = Config::get().esp;
     if (!cfg.enabled) return;
 
     auto& ov  = Overlay::get();
     float sw  = (float)ov.width();
     float sh  = (float)ov.height();
+    if (sw < 1.f || sh < 1.f) return;
     auto* dl  = ImGui::GetBackgroundDrawList();
 
-    // ── FOV circle (once, before player loop) ─────────────────────────────────
-    draw_fov_circle(dl, sw * 0.5f, sh * 0.5f, sh,
-                    Config::get().aim.fov, cfg);
+    // Distances are measured from the local player, but one failed read of the
+    // local PlayerEntityModel used to leave local zeroed — so every distance was
+    // measured from world origin, the filter culled everyone, and the ESP looked
+    // switched off. The camera is always valid here, so fall back to it.
+    const Vec3 origin = local.is_valid ? local.position : cam.position;
+
+    draw_fov_circle(dl, sw * 0.5f, sh * 0.5f, sh, Config::get().aim.fov, cfg);
 
     for (const auto& p : players) {
         if (!p.is_valid) continue;
-
-        // Dead filter
         if (p.is_dead && !cfg.show_dead) continue;
 
-        // Distance filter
-        float dist = (p.position - local.position).length();
+        float dist = (p.position - origin).length();
         if (cfg.visibility_check && dist > cfg.max_distance) continue;
 
         // ── World → screen ────────────────────────────────────────────────────
@@ -298,10 +321,13 @@ void esp_draw_players(const std::vector<PlayerData>& players,
 
         if (!screen_valid(head_s, sw, sh) || !screen_valid(feet_s, sw, sh)) continue;
 
-        // Box dimensions
-        float box_h = feet_s.y - head_s.y;
-        if (box_h < 4.f) continue;   // too small
-        float box_cx = head_s.x;     // horizontal center of player on screen
+        // abs: looking down at someone from above puts feet above head on screen,
+        // and the signed version went negative and skipped them entirely.
+        float box_h = std::fabs(feet_s.y - head_s.y);
+        if (box_h < 4.f) continue;
+        float top_y  = std::min(head_s.y, feet_s.y);
+        float bot_y  = std::max(head_s.y, feet_s.y);
+        float box_cx = (head_s.x + feet_s.x) * 0.5f;
         float box_w  = box_h * PLAYER_BOX_WIDTH_FRAC;
 
         // ── Color selection ───────────────────────────────────────────────────
@@ -319,7 +345,7 @@ void esp_draw_players(const std::vector<PlayerData>& players,
 
         // ── Bounding box ──────────────────────────────────────────────────────
         if (cfg.box)
-            draw_player_box(dl, box_cx, head_s.y, feet_s.y, box_w, cfg, col);
+            draw_player_box(dl, box_cx, top_y, bot_y, box_w, cfg, col);
 
         // ── Skeleton ──────────────────────────────────────────────────────────
         if (cfg.skeleton && !p.is_dead)
@@ -331,61 +357,37 @@ void esp_draw_players(const std::vector<PlayerData>& players,
             dl->AddLine({ sw * 0.5f, sh }, { feet_s.x, feet_s.y }, snap_col, 1.0f);
         }
 
-        // ── Health bar (LEFT of box) ───────────────────────────────────────────
-        // STUB: health fraction = 1.f until health offset is confirmed from dump.
-        // Wire: replace 1.f with (p.health / p.max_health) when available.
+        // ── Health bar, left of box ───────────────────────────────────────────
+        // Stuck at full: there is no health field in PlayerData yet, so this is
+        // honest-but-useless until the offset comes out of the dump. Drawing it
+        // at a made-up fraction would be worse.
         if (cfg.health_bar) {
-            float hp_frac = 1.f; // [STUB — no health field in PlayerData yet]
-            float bar_x   = box_cx - box_w - 5.f;
-            draw_vertical_bar(dl, bar_x, head_s.y, feet_s.y, hp_frac,
-                              IM_COL32(50, 230, 90, 220),  // green fill
-                              IM_COL32(0,  0,   0,  160)); // dark bg
-        }
-
-        // ── Armor bar (RIGHT of box) ───────────────────────────────────────────
-        // has_armor is bool — draw full bar if armored, empty if not.
-        if (cfg.armor_bar) {
-            float arm_frac = p.has_armor ? 1.f : 0.f;
-            float bar_x    = box_cx + box_w + 2.f;
-            draw_vertical_bar(dl, bar_x, head_s.y, feet_s.y, arm_frac,
-                              IM_COL32(90, 160, 255, 220),  // blue fill
+            draw_vertical_bar(dl, box_cx - box_w - 5.f, top_y, bot_y, 1.f,
+                              IM_COL32(50, 230, 90, 220),
                               IM_COL32(0,  0,   0,  160));
         }
 
-        // ── Labels (name, distance, in_vehicle tag) ────────────────────────────
-        // Drawn above the box, centered horizontally.
+        // ── Armor bar, right of box ───────────────────────────────────────────
+        // has_armor is a bool, so it's full or empty — no fraction available.
+        if (cfg.armor_bar) {
+            draw_vertical_bar(dl, box_cx + box_w + 2.f, top_y, bot_y,
+                              p.has_armor ? 1.f : 0.f,
+                              IM_COL32(90, 160, 255, 220),
+                              IM_COL32(0,  0,   0,  160));
+        }
+
+        // ── Label above the box ───────────────────────────────────────────────
         {
-            char buf[128];
-            int  boff = 0;
+            Label lbl;
+            // entity_id stands in for a name until a name field is dumped
+            if (cfg.name)                            lbl.addf("[%d]", p.entity_id);
+            if (cfg.distance)                      { lbl.sep(); lbl.addf("%.0fm", dist); }
+            if (cfg.in_vehicle_icon && p.in_vehicle) { lbl.sep(); lbl.addf("[V]"); }
+            if (p.is_dead)                         { lbl.sep(); lbl.addf("[DEAD]"); }
 
-            // "Name": no name field in PlayerData — show entity_id as placeholder.
-            // Wire: replace entity_id with p.name string when dump confirms offset.
-            if (cfg.name)
-                boff += snprintf(buf + boff, sizeof(buf) - boff, "[%d]", p.entity_id);
-
-            if (cfg.distance) {
-                if (boff > 0) buf[boff++] = ' ';
-                boff += snprintf(buf + boff, sizeof(buf) - boff, "%.0fm", dist);
-            }
-
-            if (cfg.in_vehicle_icon && p.in_vehicle) {
-                if (boff > 0) buf[boff++] = ' ';
-                boff += snprintf(buf + boff, sizeof(buf) - boff, "[V]");
-            }
-
-            if (p.is_dead && boff > 0) {
-                // append dead marker
-                boff += snprintf(buf + boff, sizeof(buf) - boff, " [DEAD]");
-            }
-
-            if (boff > 0) {
-                ImVec2 ts = ImGui::CalcTextSize(buf);
-                // Shadow
-                dl->AddText({ box_cx - ts.x * 0.5f + 1.f, head_s.y - ts.y - 1.f },
-                             IM_COL32(0, 0, 0, 180), buf);
-                // Text
-                dl->AddText({ box_cx - ts.x * 0.5f, head_s.y - ts.y - 2.f },
-                             col, buf);
+            if (!lbl.empty()) {
+                float ty = top_y - ImGui::GetTextLineHeight() - 2.f;
+                draw_label(dl, box_cx, ty, lbl.c_str(), col);
             }
         }
     }
@@ -408,13 +410,19 @@ void esp_draw_vehicles(const std::vector<VehicleData>& vehicles,
     auto& ov  = Overlay::get();
     float sw  = (float)ov.width();
     float sh  = (float)ov.height();
+    if (sw < 1.f || sh < 1.f) return;
     auto* dl  = ImGui::GetBackgroundDrawList();
+
+    // No local player read yet? Don't distance-filter at all rather than
+    // measuring from world origin and culling the whole map.
+    const bool  have_origin = local.is_valid;
+    const Vec3  origin      = local.position;
 
     for (const auto& v : vehicles) {
         if (!v.is_valid) continue;
 
-        float dist = (v.position - local.position).length();
-        if (dist > cfg.max_distance) continue;
+        float dist = have_origin ? (v.position - origin).length() : 0.f;
+        if (have_origin && dist > cfg.max_distance) continue;
 
         // ── World → screen ────────────────────────────────────────────────────
         Vec3 roof_w  = { v.position.x, v.position.y + VEH_HEIGHT_M, v.position.z };
@@ -430,20 +438,22 @@ void esp_draw_vehicles(const std::vector<VehicleData>& vehicles,
 
         if (!screen_valid(roof_s, sw, sh) || !screen_valid(floor_s, sw, sh)) continue;
 
-        float box_h = std::abs(floor_s.y - roof_s.y);
+        float box_h = std::fabs(floor_s.y - roof_s.y);
         if (box_h < 3.f) continue;
 
-        float box_cx = roof_s.x;
+        float top_y  = std::min(roof_s.y, floor_s.y);
+        float bot_y  = std::max(roof_s.y, floor_s.y);
+        float box_cx = (roof_s.x + floor_s.x) * 0.5f;
         float box_w  = box_h * VEH_WIDTH_FRAC;
 
-        bool  moving  = std::fabsf(v.speed_kmh) > 2.f;
+        bool  moving  = std::fabs(v.speed_kmh) > 2.f;
         ImU32 box_col = moving ? to_imcol(cfg.col_moving) : to_imcol(cfg.col_parked);
         ImU32 arr_col = to_imcol(cfg.col_arrow);
 
         // ── Box ───────────────────────────────────────────────────────────────
         if (cfg.box) {
-            ImVec2 tl = { box_cx - box_w, roof_s.y  };
-            ImVec2 br = { box_cx + box_w, floor_s.y };
+            ImVec2 tl = { box_cx - box_w, top_y };
+            ImVec2 br = { box_cx + box_w, bot_y };
 
             float lx = (br.x - tl.x) * cfg.corner_len_frac;
             float ly = (br.y - tl.y) * cfg.corner_len_frac;
@@ -462,9 +472,9 @@ void esp_draw_vehicles(const std::vector<VehicleData>& vehicles,
             constexpr float ARROW_WORLD_LEN = 4.f; // [UNCALIBRATED] — metres ahead
             float yaw_rad = v.yaw * (3.14159265f / 180.f);
             Vec3 fwd_w = {
-                v.position.x + std::sinf(yaw_rad) * ARROW_WORLD_LEN,
+                v.position.x + std::sin(yaw_rad) * ARROW_WORLD_LEN,
                 v.position.y + VEH_HEIGHT_M * 0.5f,
-                v.position.z + std::cosf(yaw_rad) * ARROW_WORLD_LEN
+                v.position.z + std::cos(yaw_rad) * ARROW_WORLD_LEN
             };
             Vec3 orig_w = {
                 v.position.x,
@@ -486,71 +496,32 @@ void esp_draw_vehicles(const std::vector<VehicleData>& vehicles,
             }
         }
 
-        // ── Tracer (snapline from screen bottom to vehicle center) ────────────
+        // ── Tracer ────────────────────────────────────────────────────────────
         if (cfg.tracer) {
-            float center_y = (roof_s.y + floor_s.y) * 0.5f;
             dl->AddLine({ sw * 0.5f, sh },
-                        { floor_s.x, center_y },
+                        { box_cx, (top_y + bot_y) * 0.5f },
                         box_col, 1.0f);
         }
 
-        // ── Labels ────────────────────────────────────────────────────────────
+        // ── Labels, stacked upward from the box ───────────────────────────────
         {
-            char buf[256];
-            int  boff = 0;
+            Label line1;
+            if (cfg.speed)        line1.addf("%.0f km/h", v.speed_kmh);
+            if (cfg.engine_state) { line1.sep(); line1.addf(v.engine_on ? "[ENG:ON]" : "[ENG:OFF]"); }
+            if (cfg.show_distance && have_origin) { line1.sep(); line1.addf("%.0fm", dist); }
 
-            if (cfg.speed)
-                boff += snprintf(buf+boff, sizeof(buf)-boff, "%.0f km/h", v.speed_kmh);
+            // driver id needs a CarClientModel driver field we don't have yet
+            Label line2;
+            if (cfg.driver_name && v.car_id) line2.addf("#%d", v.car_id);
 
-            if (cfg.engine_state) {
-                if (boff > 0) buf[boff++] = ' ';
-                boff += snprintf(buf+boff, sizeof(buf)-boff,
-                                 v.engine_on ? "[ENG:ON]" : "[ENG:OFF]");
+            float lh = ImGui::GetTextLineHeight();
+            float y  = top_y - lh - 2.f;
+            if (!line2.empty()) {
+                draw_label(dl, box_cx, y, line2.c_str(), IM_COL32(180,180,180,255));
+                y -= lh + 1.f;
             }
-
-            if (cfg.show_distance) {
-                if (boff > 0) buf[boff++] = ' ';
-                boff += snprintf(buf+boff, sizeof(buf)-boff, "%.0fm", dist);
-            }
-
-            // Driver: entity_id or placeholder
-            if (cfg.driver_name) {
-                if (boff > 0) { buf[boff++] = '\n'; }
-                boff += snprintf(buf+boff, sizeof(buf)-boff, "driver:[stub]");
-                // Wire: read driver entity_id from CarClientModel._driverId or similar
-            }
-
-            if (cfg.damage_bar) {
-                // STUB — no damage field in VehicleData yet
-                // Wire: draw_vertical_bar when damage offset confirmed from dump
-            }
-
-            if (boff > 0) {
-                // Handle newline in label: split at '\n'
-                // Simple approach: draw two lines
-                char* nl = strchr(buf, '\n');
-                float lbl_y = roof_s.y - 2.f;
-
-                if (nl) {
-                    *nl = '\0';
-                    // Line 1
-                    ImVec2 ts1 = ImGui::CalcTextSize(buf);
-                    float y1 = lbl_y - ts1.y * 2.f - 2.f;
-                    dl->AddText({ box_cx - ts1.x * 0.5f + 1.f, y1 + 1.f }, IM_COL32(0,0,0,180), buf);
-                    dl->AddText({ box_cx - ts1.x * 0.5f,       y1       }, IM_COL32_WHITE, buf);
-                    // Line 2
-                    char* line2 = nl + 1;
-                    ImVec2 ts2 = ImGui::CalcTextSize(line2);
-                    float y2 = lbl_y - ts2.y - 2.f;
-                    dl->AddText({ box_cx - ts2.x * 0.5f + 1.f, y2 + 1.f }, IM_COL32(0,0,0,180), line2);
-                    dl->AddText({ box_cx - ts2.x * 0.5f,       y2       }, IM_COL32(180,180,180,255), line2);
-                } else {
-                    ImVec2 ts = ImGui::CalcTextSize(buf);
-                    float y = lbl_y - ts.y - 2.f;
-                    dl->AddText({ box_cx - ts.x * 0.5f + 1.f, y + 1.f }, IM_COL32(0,0,0,180), buf);
-                    dl->AddText({ box_cx - ts.x * 0.5f,       y       }, IM_COL32_WHITE, buf);
-                }
-            }
+            if (!line1.empty())
+                draw_label(dl, box_cx, y, line1.c_str(), IM_COL32_WHITE);
         }
     }
 }
@@ -573,6 +544,7 @@ void esp_draw_loots(const std::vector<LootData>& loots,
     auto& ov  = Overlay::get();
     float sw  = (float)ov.width();
     float sh  = (float)ov.height();
+    if (sw < 1.f || sh < 1.f) return;
     auto* dl  = ImGui::GetBackgroundDrawList();
 
     ImU32 col = to_imcol(cfg.col_loot);
@@ -601,27 +573,13 @@ void esp_draw_loots(const std::vector<LootData>& loots,
         if (cfg.show_dot)
             dl->AddCircleFilled({ screen.x, screen.y }, R_INNER, col);
 
-        // ── Label (below marker) ──────────────────────────────────────────────
+        // ── Label below the marker ────────────────────────────────────────────
         {
-            char buf[64];
-            int boff = 0;
-
-            if (cfg.show_dist)
-                boff += snprintf(buf+boff, sizeof(buf)-boff, "%.0fm", loot.dist);
-
-            if (cfg.show_id) {
-                if (boff > 0) buf[boff++] = ' ';
-                boff += snprintf(buf+boff, sizeof(buf)-boff, "#%d", loot.id);
-            }
-
-            if (boff > 0) {
-                ImVec2 ts = ImGui::CalcTextSize(buf);
-                // Shadow + text
-                dl->AddText({ screen.x - ts.x * 0.5f + 1.f, screen.y + R_OUTER + 3.f },
-                             IM_COL32(0, 0, 0, 180), buf);
-                dl->AddText({ screen.x - ts.x * 0.5f,       screen.y + R_OUTER + 2.f },
-                             col, buf);
-            }
+            Label lbl;
+            if (cfg.show_dist)             lbl.addf("%.0fm", loot.dist);
+            if (cfg.show_id)             { lbl.sep(); lbl.addf("#%d", loot.id); }
+            if (!lbl.empty())
+                draw_label(dl, screen.x, screen.y + R_OUTER + 2.f, lbl.c_str(), col);
         }
 
         ++drawn;

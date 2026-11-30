@@ -12,13 +12,13 @@
 #include <imgui_impl_win32.h>
 #include <windows.h>
 #include <cstdio>
+#include <cstdarg>
 #include <string>
 #include <vector>
 #include <cmath>
 #include <thread>
 #include <chrono>
 
-// Forward declarations
 void esp_draw_players(const std::vector<PlayerData>&, const PlayerData&,
                       const CameraData&, const Matrix4x4&);
 void esp_draw_vehicles(const std::vector<VehicleData>&, const PlayerData&,
@@ -26,8 +26,15 @@ void esp_draw_vehicles(const std::vector<VehicleData>&, const PlayerData&,
 void esp_draw_loots(const std::vector<LootData>&, const Matrix4x4&);
 void radar_draw(const std::vector<PlayerData>&, const std::vector<VehicleData>&,
                 const PlayerData&, const CameraData&);
-void aim_update(const std::vector<PlayerData>&, const PlayerData&, const CameraData&);
+// takes the same VP matrix as the ESP so both agree on where things are
+void aim_update(const std::vector<PlayerData>&, const PlayerData&,
+                const CameraData&, const Matrix4x4&);
 void aim_release_held();
+float aim_fov_to_px(float fov_deg, float screen_h);
+int32_t entity_reader_last_dict_count();
+
+static constexpr const char* CONFIG_PATH = "config/default.json";
+static constexpr const char* PIN_PATH    = "config/build_pin.json";
 
 // ── Style setup ───────────────────────────────────────────────────────────────
 static void apply_dark_style() {
@@ -116,14 +123,14 @@ static void draw_status_bar(const BattleState& bs, const PlayerData& local, int 
     feat("AIM",    cfg.aim.enabled);
     feat("RADAR",  cfg.radar.enabled);
 
-    // Right: fps + hint
-    char buf[128];
-    snprintf(buf, sizeof(buf), "%.0f FPS  |  INSERT = menu", ImGui::GetIO().Framerate);
+    // Right: whether we actually have a local player, then the hotkeys.
+    char buf[96];
+    snprintf(buf, sizeof(buf), "%s  |  INSERT menu  |  F11 diag",
+             local.is_valid ? "local ok" : "no local");
     ImVec2 ts = ImGui::CalcTextSize(buf);
     dl->AddText({(float)sw - ts.x - 8.f, bar_y + 5.f},
-                IM_COL32(100,100,100,255), buf);
-
-    (void)local; // reserved for future local-player info in status bar
+                local.is_valid ? IM_COL32(100,100,100,255) : IM_COL32(200,140,40,255),
+                buf);
 }
 
 // ── Main menu ─────────────────────────────────────────────────────────────────
@@ -256,25 +263,39 @@ static void draw_menu() {
         toggle_btn(cfg.aim.enabled ? "AIMBOT  [ON]" : "AIMBOT  [OFF]", cfg.aim.enabled);
         ImGui::Spacing();
         ImGui::BeginDisabled(!cfg.aim.enabled);
-        ImGui::Text("Hold key: MB4 (side button)");
+
+        // Only the buttons that make sense to hold while shooting.
+        static const char* KEY_NAMES[] = { "M2 (right)", "M3 (middle)", "M4 (side)", "M5 (side)", "ALT" };
+        static const int   KEY_CODES[] = { VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2, VK_MENU };
+        int key_idx = 0;
+        for (int i = 0; i < 5; ++i) if (KEY_CODES[i] == cfg.aim.hold_key) key_idx = i;
+        if (ImGui::Combo("Hold key##a", &key_idx, KEY_NAMES, 5))
+            cfg.aim.hold_key = KEY_CODES[key_idx];
+
         ImGui::Spacing();
-        ImGui::SliderFloat("FOV (deg)##a",  &cfg.aim.fov,       1.f, 30.f,  "%.1f");
-        ImGui::SliderFloat("Smoothing##a",  &cfg.aim.smoothing, 1.f, 50.f,  "%.1f");
+        ImGui::SliderFloat("FOV (deg)##a",   &cfg.aim.fov,          1.f, 30.f,  "%.1f");
+        ImGui::SliderFloat("Smoothing##a",   &cfg.aim.smoothing,    1.f, 50.f,  "%.1f");
+        ImGui::SliderFloat("Max dist (m)##a",&cfg.aim.max_distance, 10.f, 1000.f, "%.0f m");
+
         ImGui::Spacing();
-        ImGui::Text("Humanization jitter:");
-        ImGui::SliderFloat("Jitter X##a",   &cfg.aim.jitter_x,  0.f, 3.f,   "%.2f");
-        ImGui::SliderFloat("Jitter Y##a",   &cfg.aim.jitter_y,  0.f, 3.f,   "%.2f");
+        ImGui::Text("Server safety");
+        ImGui::SliderFloat("Max move (px/f)##a", &cfg.aim.max_move_px, 2.f, 60.f, "%.0f px");
+        ImGui::TextDisabled("Lower this if your aim gets pulled back.");
+
         ImGui::Spacing();
-        ImGui::Checkbox("Visibility check##a", &cfg.aim.vis_check);
+        ImGui::Text("Humanization");
+        ImGui::SliderFloat("Jitter X##a", &cfg.aim.jitter_x, 0.f, 3.f, "%.2f");
+        ImGui::SliderFloat("Jitter Y##a", &cfg.aim.jitter_y, 0.f, 3.f, "%.2f");
+        ImGui::TextDisabled("Scales down as the crosshair closes, so a settled");
+        ImGui::TextDisabled("aim sends nothing at all.");
+
         ImGui::Spacing();
-        ImGui::TextDisabled("Hold key: MB4 (side button, VK_XBUTTON1)");
-        ImGui::TextDisabled("Bone: head (far) / chest (close) / auto-blend");
-        ImGui::TextDisabled("Smoothing: frame-rate-independent lerp");
-        ImGui::TextDisabled("Accumulator: sub-pixel carry between frames");
-        ImGui::TextDisabled("3-layer humanization: breath+noise+overshoot");
+        ImGui::Checkbox("Target dead bodies##a", &cfg.aim.target_dead);
+
         ImGui::Spacing();
-        ImGui::TextDisabled("[UNCALIBRATED] all aim values");
-        ImGui::TextDisabled("Tune MAX_MOVE_PX vs server rubber-band first.");
+        ImGui::TextDisabled("Projection shared with the ESP -- if boxes sit right,");
+        ImGui::TextDisabled("so does the aim. Calibrate camera FOV in MISC.");
+        ImGui::TextDisabled("Every value here is still a guess.");
         ImGui::EndDisabled();
     }
 
@@ -331,23 +352,120 @@ static void draw_menu() {
         ImGui::Text("Overlay");
         ImGui::Spacing();
         bool sp = cfg.overlay.stream_proof;
-        if (ImGui::Checkbox("Stream-proof (no capture)", &sp)) {
+        if (ImGui::Checkbox("Stream-proof (hide from capture)", &sp)) {
             cfg.overlay.stream_proof = sp;
-            Overlay::get().set_stream_proof(sp);
+            if (!Overlay::get().set_stream_proof(sp) && sp) {
+                cfg.overlay.stream_proof = false; // OS refused; don't pretend
+            }
         }
-        ImGui::Checkbox("Show FPS", &cfg.overlay.show_fps);
+        if (cfg.overlay.stream_proof && !Overlay::get().stream_proof())
+            ImGui::TextColored({1.f,0.5f,0.2f,1.f}, "refused by OS -- overlay IS capturable");
+
+        ImGui::Spacing();
+        ImGui::Text("Projection");
+        ImGui::SliderFloat("Camera FOV##v", &cfg.view.camera_fov, 20.f, 150.f, "%.1f deg");
+        ImGui::TextDisabled("Must match the game's vertical FOV. Drives ESP boxes,");
+        ImGui::TextDisabled("aim delta and the FOV ring -- calibrate this first.");
+        ImGui::Checkbox("Invert camera quaternion##v", &cfg.view.invert_camera_quat);
+        ImGui::TextDisabled("Tick if the ESP is mirrored / behind you.");
+
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
-        if (ImGui::Button("Save profile", {150.f, 28.f}))
-            cfg.save("config/default.json");
+        if (ImGui::Button("Save profile", {150.f, 28.f})) cfg.save(CONFIG_PATH);
         ImGui::SameLine();
-        if (ImGui::Button("Reload", {150.f, 28.f}))
-            cfg.load("config/default.json");
+        if (ImGui::Button("Reload", {150.f, 28.f}))       cfg.load(CONFIG_PATH);
+
         ImGui::Spacing();
-        ImGui::TextDisabled("Catalog: 2026.11.23.11.50.55");
-        ImGui::TextDisabled("END key = quit");
+        auto& res = Resolver::get();
+        ImGui::Text("Build: %s", res.state_str());
+        if (res.state() != Resolver::State::Verified) {
+            if (ImGui::Button("Pin this build", {150.f, 28.f})) {
+                if (res.pin_current(PIN_PATH))
+                    ConsoleHud::log_ok("Build pinned -- restart to verify");
+                else
+                    ConsoleHud::log_err("Pin failed (config/ not writable?)");
+            }
+            ImGui::TextDisabled("Only pin once you've confirmed the offsets");
+            ImGui::TextDisabled("actually work on this build.");
+        }
+
+        ImGui::Spacing();
+        ImGui::TextDisabled("Catalog: %s", res.catalog_version().c_str());
+        ImGui::TextDisabled("END = quit");
     }
+
+    ImGui::End();
+}
+
+// ── Diagnostics window ────────────────────────────────────────────────────────
+// Separate from the menu and toggled on its own, because the question it answers
+// ("nothing is drawing, which hop is dead?") is exactly when the menu's own
+// numbers are not enough.
+static bool g_show_diag = false;
+
+static void draw_diag(const BattleState& bs, const PlayerData& local,
+                      const CameraData& cam,
+                      size_t n_players, size_t n_vehicles, size_t n_loots)
+{
+    ImGui::SetNextWindowSize({400.f, 330.f}, ImGuiCond_Always);
+    ImGui::SetNextWindowPos({380.f, 20.f}, ImGuiCond_Once);
+    if (!ImGui::Begin("  diagnostics  ##diag", &g_show_diag,
+                      ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse)) {
+        ImGui::End();
+        return;
+    }
+
+    auto& mem = Memory::get();
+    auto ok = [](bool v) { return v ? ImVec4{0.2f,0.9f,0.4f,1.f} : ImVec4{0.9f,0.3f,0.2f,1.f}; };
+    auto row = [&](const char* name, bool good, const char* fmt, ...) {
+        ImGui::TextColored(ok(good), good ? "[ok]" : "[--]");
+        ImGui::SameLine(52.f);
+        ImGui::Text("%-18s", name);
+        ImGui::SameLine(190.f);
+        va_list ap; va_start(ap, fmt);
+        ImGui::TextV(fmt, ap);
+        va_end(ap);
+    };
+
+    ImGui::TextDisabled("process");
+    row("attached",   mem.is_valid(), "pid %lu", (unsigned long)mem.pid());
+    row("module",     mem.base() != 0, "%016llX  %llu MB",
+        (unsigned long long)mem.base(),
+        (unsigned long long)(mem.module_size() / (1024 * 1024)));
+
+    ImGui::Spacing();
+    ImGui::TextDisabled("chain");
+    row("GameModel slot", GOM::get().ready(),   "%016llX", (unsigned long long)Resolver::get().game_model_va());
+    row("GameModel",      bs.game_model != 0,      "%016llX", (unsigned long long)bs.game_model);
+    row("BattleModel",    bs.battle_model != 0,    "%016llX", (unsigned long long)bs.battle_model);
+    row("BattleEntities", bs.battle_entities != 0, "%016llX", (unsigned long long)bs.battle_entities);
+    row("WorldEntities",  bs.world_entities != 0,  "%016llX", (unsigned long long)bs.world_entities);
+    row("VehiclesModel",  bs.vehicles_client != 0, "%016llX", (unsigned long long)bs.vehicles_client);
+    row("BattleCamera",   bs.battle_camera != 0,   "%016llX", (unsigned long long)bs.battle_camera);
+    row("local Player",   bs.local_player != 0,    "%016llX", (unsigned long long)bs.local_player);
+
+    if (bs.failed_at) {
+        ImGui::Spacing();
+        ImGui::TextColored({1.f,0.4f,0.2f,1.f}, "stops at: %s", bs.failed_at);
+    }
+
+    ImGui::Spacing();
+    ImGui::TextDisabled("reads");
+    row("camera",   cam.is_valid,   "pos %.0f %.0f %.0f", cam.position.x, cam.position.y, cam.position.z);
+    row("local",    local.is_valid, "id %d", local.entity_id);
+    row("players",  n_players  > 0, "%zu", n_players);
+    row("vehicles", n_vehicles > 0, "%zu", n_vehicles);
+    row("loots",    n_loots    > 0, "%zu", n_loots);
+    row("dict count probe", entity_reader_last_dict_count() >= 0,
+        "%d", entity_reader_last_dict_count());
+
+    ImGui::Spacing();
+    ImGui::TextDisabled("projection");
+    ImGui::Text("fov %.1f deg  ->  ring r=%.0f px",
+                Config::get().aim.fov,
+                aim_fov_to_px(Config::get().aim.fov, (float)Overlay::get().height()));
+    ImGui::TextDisabled("Boxes drifting off players = camera FOV is wrong.");
 
     ImGui::End();
 }
@@ -411,25 +529,43 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 
     ConsoleHud::separator();
 
-    // ── Catalog version check ─────────────────────────────────────────────────
-    ConsoleHud::log("Checking catalog version...", ConsoleHud::COL_YELLOW);
-    bool version_ok = Resolver::get().init(CATALOG_VERSION_EXPECTED);
-    if (version_ok) {
-        char ver_buf[128];
-        snprintf(ver_buf, sizeof(ver_buf), "Catalog OK: %s", CATALOG_VERSION_EXPECTED);
-        ConsoleHud::log_ok(ver_buf);
-    } else {
-        char ver_buf[256];
-        snprintf(ver_buf, sizeof(ver_buf),
-                 "Catalog MISMATCH (expected %s) -- entering degraded mode, features disabled",
-                 CATALOG_VERSION_EXPECTED);
-        ConsoleHud::log_warn(ver_buf);
+    // ── Build check ───────────────────────────────────────────────────────────
+    // Compares the running GameAssembly against the build the offsets were taken
+    // from. Nothing pinned yet = UNVERIFIED, which is not the same as OK.
+    ConsoleHud::log("Checking game build...", ConsoleHud::COL_YELLOW);
+    auto& res = Resolver::get();
+    Resolver::State vstate = res.init(PIN_PATH);
+    char ver_buf[320];
+    switch (vstate) {
+        case Resolver::State::Verified:
+            snprintf(ver_buf, sizeof(ver_buf), "Build matches pin, catalog %s",
+                     res.catalog_version().c_str());
+            ConsoleHud::log_ok(ver_buf);
+            break;
+        case Resolver::State::Unverified:
+            snprintf(ver_buf, sizeof(ver_buf),
+                     "Build NOT pinned (%s) -- offsets are unverified against this build. "
+                     "MISC tab -> 'Pin this build' once you trust them.",
+                     res.current().to_string().c_str());
+            ConsoleHud::log_warn(ver_buf);
+            break;
+        case Resolver::State::Mismatch:
+            snprintf(ver_buf, sizeof(ver_buf),
+                     "Build CHANGED -- pinned %s, running %s. Offsets are stale; "
+                     "features disabled until re-dumped.",
+                     res.expected().to_string().c_str(),
+                     res.current().to_string().c_str());
+            ConsoleHud::log_err(ver_buf);
+            break;
     }
+    bool version_ok = res.version_ok();
 
     // ── Load config ───────────────────────────────────────────────────────────
     ConsoleHud::log("Loading config...", ConsoleHud::COL_YELLOW);
-    Config::get().load("config/default.json");
-    ConsoleHud::log_ok("Config loaded (defaults used if file missing)");
+    if (Config::get().load(CONFIG_PATH))
+        ConsoleHud::log_ok("Config loaded");
+    else
+        ConsoleHud::log_warn("No config file -- using defaults (saved on exit)");
 
     // ── Find game window ──────────────────────────────────────────────────────
     ConsoleHud::log("Searching for game window...", ConsoleHud::COL_YELLOW);
@@ -458,7 +594,12 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     ConsoleHud::log_ok("Overlay ready (DWM alpha compositing, click-through)");
 
     apply_dark_style();
-    Overlay::get().set_stream_proof(Config::get().overlay.stream_proof);
+    if (Config::get().overlay.stream_proof &&
+        !Overlay::get().set_stream_proof(true)) {
+        ConsoleHud::log_warn("Capture exclusion refused by OS (needs Win10 2004+) "
+                             "-- overlay WILL show up in recordings");
+        Config::get().overlay.stream_proof = false;
+    }
 
     // ── GOM: scan for GameModel static field ─────────────────────────────────
     // MUST be called once after memory init. Without this, game_model_ptr_va_=0
@@ -473,8 +614,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     }
 
     ConsoleHud::separator();
-    ConsoleHud::log_info("Running. INSERT = toggle menu | END = exit");
-    ConsoleHud::log_info("Waiting for battle to start...");
+    ConsoleHud::log_info("Running. INSERT = menu | F11 = diagnostics | END = exit");
+    ConsoleHud::log_info("If nothing draws, open diagnostics -- it names the dead hop.");
     ConsoleHud::separator();
 
     // ── Main loop ─────────────────────────────────────────────────────────────
@@ -520,22 +661,35 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
         }
         insert_prev = insert_now;
 
-        // ── GOM update (500 ms is enough — GameModel ptr is stable) ──────────
+        // F11 toggles diagnostics. Deliberately separate from the menu: the
+        // point is to read it while the game has focus and nothing is drawing.
+        static bool diag_prev = false;
+        bool diag_now = (GetAsyncKeyState(VK_F11) & 0x8000) != 0;
+        if (diag_now && !diag_prev) g_show_diag = !g_show_diag;
+        diag_prev = diag_now;
+
+        // ── GOM walk, twice a second: the GameModel pointer is stable ────────
         ULONGLONG now = GetTickCount64();
         if (now - last_gom_tick > 500) {
             bool was_battle = bs.in_battle;
-            // If find_game_model() failed at startup (loading/lobby), retry now
-            // find_game_model() is cheap when already found (cached ptr != 0)
-            if (!bs.game_model) GOM::get().find_game_model();
+            const char* prev_fail = bs.failed_at;
+
+            // find_game_model() short-circuits once it has the slot, so retrying
+            // here just covers the case where we started up in the menu.
+            if (!GOM::get().ready()) GOM::get().find_game_model();
             GOM::get().update(bs);
             last_gom_tick = now;
 
-            // Log state changes (not every tick — only on transition)
-            if (bs.in_battle != was_battle) {
-                if (bs.in_battle)
-                    ConsoleHud::log_ok("Battle detected — GOM chain live");
-                else
-                    ConsoleHud::log_warn("Left battle / lobby");
+            if (bs.in_battle != was_battle)
+                bs.in_battle ? ConsoleHud::log_ok("In battle -- chain live")
+                             : ConsoleHud::log_warn("Left battle");
+
+            // Report a new break once rather than every tick, so the console
+            // actually says which hop died instead of staying empty.
+            if (bs.failed_at && bs.failed_at != prev_fail) {
+                char fb[192];
+                snprintf(fb, sizeof(fb), "chain stops at: %s", bs.failed_at);
+                ConsoleHud::log_warn(fb);
             }
         }
 
@@ -562,13 +716,16 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
             last_entity_tick = now;
         }
 
-        // ── Throttled console frame log (every 5 s in battle) ────────────────
-        if (bs.in_battle && (now - last_log_tick > 5000)) {
-            char frame_buf[128];
+        // ── Heartbeat every 5 s whenever the chain is up ─────────────────────
+        // Logs cam/local validity too: "0 players" with cam=0 is a camera
+        // problem, with cam=1 it's the entity dictionary. Different fixes.
+        if ((bs.world_entities || bs.in_battle) && (now - last_log_tick > 5000)) {
+            char frame_buf[192];
             snprintf(frame_buf, sizeof(frame_buf),
-                     "frame: %d players | %d vehicles | %d loots | local_valid=%d",
-                     (int)players.size(), (int)vehicles.size(),
-                     (int)loots.size(),   (int)local.is_valid);
+                     "players=%d vehicles=%d loots=%d | local=%d cam=%d | dict_count=%d",
+                     (int)players.size(), (int)vehicles.size(), (int)loots.size(),
+                     (int)local.is_valid, (int)cam.is_valid,
+                     (int)entity_reader_last_dict_count());
             ConsoleHud::log(frame_buf, ConsoleHud::COL_GRAY);
             last_log_tick = now;
         }
@@ -578,45 +735,60 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 
         // ── Render ────────────────────────────────────────────────────────────
         if (!Overlay::get().begin_frame()) {
+            // WM_QUIT means shut down. The old code slept and retried, so a
+            // closed overlay spun here forever instead of exiting.
+            if (Overlay::get().quit_requested()) {
+                ConsoleHud::log_warn("Overlay closed -- shutting down");
+                break;
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
             continue;
         }
 
-        // Version gate banner
-        if (!version_ok) {
+        // Build banner: red and blocking on a real mismatch, amber and
+        // non-blocking when simply unpinned. Silent once verified.
+        if (vstate != Resolver::State::Verified) {
             auto* dl = ImGui::GetBackgroundDrawList();
-            const char* msg = "[DEGRADED] Catalog version mismatch -- all features disabled";
+            const bool hard = (vstate == Resolver::State::Mismatch);
+            const char* msg = hard
+                ? "GAME BUILD CHANGED -- offsets stale, features disabled. Re-dump, then re-pin."
+                : "BUILD NOT PINNED -- offsets unverified against this build (MISC -> Pin this build)";
             ImVec2 ts = ImGui::CalcTextSize(msg);
             int sw = Overlay::get().width();
-            dl->AddRectFilled({0, 0}, {(float)sw, ts.y + 8.f}, IM_COL32(180,0,0,220));
-            dl->AddText({(sw - ts.x)*0.5f, 4.f}, IM_COL32_WHITE, msg);
+            dl->AddRectFilled({0, 0}, {(float)sw, ts.y + 8.f},
+                              hard ? IM_COL32(180, 0, 0, 220) : IM_COL32(150, 110, 0, 200));
+            dl->AddText({(sw - ts.x) * 0.5f, 4.f}, IM_COL32_WHITE, msg);
         }
 
-        // Draw ESP whenever we have a valid camera + local player,
-        // regardless of in_battle flag — covers freeroam/lobby too.
-        bool can_draw = version_ok && local.is_valid && cam.is_valid;
+        // The camera is the only hard requirement. Gating on local.is_valid as
+        // well meant one failed local-player read blanked every overlay; the
+        // draw functions cope with a zeroed `local` themselves now.
+        bool can_draw = version_ok && cam.is_valid;
         if (can_draw) {
-            // Build proper View-Projection matrix:
-            //   view = view_matrix_from_quat  (rotation + translation)
-            //   proj = perspective (FOV [UNCALIBRATED], aspect, near, far)
-            //   VP   = proj * view  (column-major: proj applied after view)
             int sw_vp = Overlay::get().width();
             int sh_vp = Overlay::get().height();
-            float aspect = (sh_vp > 0) ? (float)sw_vp / (float)sh_vp : 16.f/9.f;
-            Matrix4x4 view_m = view_matrix_from_quat(cam.position, cam.rotation);
-            Matrix4x4 proj_m = build_proj_matrix(60.f, aspect, 0.3f, 2000.f); // [UNCALIBRATED] FOV=60
+            float aspect = (sh_vp > 0) ? (float)sw_vp / (float)sh_vp : 16.f / 9.f;
+
+            auto& vcfg = Config::get().view;
+            Quat cam_q = vcfg.invert_camera_quat ? quat_conjugate(cam.rotation)
+                                                 : cam.rotation;
+            Matrix4x4 view_m = view_matrix_from_quat(cam.position, cam_q);
+            Matrix4x4 proj_m = build_proj_matrix(vcfg.camera_fov, aspect,
+                                                 vcfg.near_z, vcfg.far_z);
             Matrix4x4 vp     = matrix_mul(proj_m, view_m);
+
             esp_draw_players(players, local, cam, vp);
             esp_draw_vehicles(vehicles, local, vp);
-            if (bs.in_battle)
-                esp_draw_loots(loots, vp); // loot only exists in battle
+            if (bs.in_battle) esp_draw_loots(loots, vp); // loot dict is battle-only
             radar_draw(players, vehicles, local, cam);
-            aim_update(players, local, cam);
+            aim_update(players, local, cam, vp);
         }
 
         draw_status_bar(bs, local, Overlay::get().width());
 
         if (g_show_menu) draw_menu();
+        if (g_show_diag)
+            draw_diag(bs, local, cam, players.size(), vehicles.size(), loots.size());
 
         Overlay::get().end_frame();
 
@@ -632,7 +804,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     }
 
     aim_release_held();
-    Config::get().save("config/default.json");
+    Config::get().save(CONFIG_PATH);
     Overlay::get().shutdown();
     ConsoleHud::close_console();
     return 0;

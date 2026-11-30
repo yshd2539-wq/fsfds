@@ -125,18 +125,29 @@ constexpr uintptr_t MTM_YAW            = 0x18; // <Yaw>k__BackingField → float
 constexpr uintptr_t DCM_AMOUNT         = 0x10; // _amount.Value → int (Nullable<int>.Value inline)
 constexpr uintptr_t DCM_HAS_VALUE      = 0x14; // _amount.HasValue → bool
 
-// ── IL2CPP collections (Dictionary<int,T*>) ──────────────────────────────────
-// Assumed standard Unity IL2CPP layout — verify at runtime via plausibility check.
-// Dictionary<K,V> backing: [Il2CppObject hdr 0x10][_buckets* 0x10][_entries* 0x18][_count int 0x20]...
-// Entry layout: [hashCode int 0x0][next int 0x4][key K 0x8][value V 0x10] (for K=int32, V=ptr)
-constexpr uintptr_t DICT_ENTRIES        = 0x18; // → Entry[] (Il2CppArray*)
-constexpr uintptr_t DICT_COUNT          = 0x40; // → int _count
-// Il2CppArray: [Il2CppObject hdr 0x10][bounds* 0x10][max_length uint 0x18][data 0x20]
-constexpr uintptr_t ARRAY_DATA          = 0x20; // first element offset in Il2CppArray
-// Entry<int,ptr> size = 0x18 bytes: hashCode(4)+next(4)+key(8, padded)+value(8)
+// ── corelib collections — NOT from the dump, these are Unity's own ──────────
+// Il2CppArray: [klass 0x00][monitor 0x08][bounds 0x10][max_length 0x18][data 0x20]
+constexpr uintptr_t ARRAY_MAX_LENGTH    = 0x18;
+constexpr uintptr_t ARRAY_DATA          = 0x20;
+
+// Dictionary<int,T*>: _buckets 0x10, _entries 0x18, then it depends on the
+// corelib rev — mono puts _count at 0x20, .NET Core shoves a ulong
+// _fastModMultiplier in there and _count lands at 0x28. 0x40 (what this used to
+// say) is a collection ptr in both: read as int it gave half a heap address, the
+// sanity window threw it out, and every dict read returned empty. Hence no ESP.
+// So: don't iterate on _count. max_length bounds the walk, hashCode<0 skips the
+// free slots. Candidates below are only for the diagnostics readout.
+constexpr uintptr_t DICT_ENTRIES        = 0x18;
+constexpr uintptr_t DICT_COUNT_CAND_A   = 0x20; // mono       [UNVERIFIED]
+constexpr uintptr_t DICT_COUNT_CAND_B   = 0x28; // .NET Core  [UNVERIFIED]
+
+// Entry<int32,ptr>: hash(4) next(4) key(4) pad(4) value(8)
 constexpr uintptr_t DICT_ENTRY_SIZE     = 0x18;
-constexpr uintptr_t DICT_ENTRY_KEY      = 0x08; // key offset within Entry
-constexpr uintptr_t DICT_ENTRY_VALUE    = 0x10; // value offset within Entry
+constexpr uintptr_t DICT_ENTRY_KEY      = 0x08;
+constexpr uintptr_t DICT_ENTRY_VALUE    = 0x10;
+
+// self-defence cap, not a game value
+constexpr uint32_t  DICT_MAX_ENTRIES    = 8192;
 
 // List<T>
 constexpr uintptr_t LIST_ITEMS          = 0x10; // _items → T[] (Il2CppArray*)

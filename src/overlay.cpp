@@ -1,4 +1,5 @@
 #include "overlay.h"
+#include "memory.h"   // pid() for the foreground check
 #include <imgui.h>
 #include <imgui_impl_dx11.h>
 #include <imgui_impl_win32.h>
@@ -18,6 +19,15 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM,
 static LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (ImGui_ImplWin32_WndProcHandler(hwnd, msg, wp, lp)) return 0;
     switch (msg) {
+        // We cover the whole screen, so if this window claims no cursor the
+        // pointer keeps whatever shape it last had — including someone else's
+        // wait spinner, forever. Claim the arrow on every hit-test.
+        case WM_SETCURSOR:
+            if (LOWORD(lp) == HTCLIENT) {
+                SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+                return TRUE;
+            }
+            break;
         case WM_DESTROY: PostQuitMessage(0); return 0;
         default: break;
     }
@@ -73,6 +83,7 @@ bool Overlay::create_window(HWND target) {
     wc.lpfnWndProc   = OverlayWndProc;
     wc.hInstance     = GetModuleHandleW(nullptr);
     wc.lpszClassName = WNDCLASS_NAME;
+    wc.hCursor       = LoadCursorW(nullptr, IDC_ARROW); // see WM_SETCURSOR above
     RegisterClassExW(&wc); // may fail if already registered — that's fine
 
     // Get target window rect for initial position/size
@@ -137,9 +148,8 @@ bool Overlay::create_window(HWND target) {
     DWMNCRENDERINGPOLICY ncrp = DWMNCRP_DISABLED;
     DwmSetWindowAttribute(hwnd_overlay_, DWMWA_NCRENDERING_POLICY, &ncrp, sizeof(ncrp));
 
-    // Stream-proof: exclude from screen capture by default
-    SetWindowDisplayAffinity(hwnd_overlay_, WDA_EXCLUDEFROMCAPTURE);
-    stream_proof_ = true;
+    // capture-excluded by default; may be refused on older Win10
+    stream_proof_ = SetWindowDisplayAffinity(hwnd_overlay_, WDA_EXCLUDEFROMCAPTURE) != 0;
 
     ShowWindow(hwnd_overlay_, SW_SHOW);
     UpdateWindow(hwnd_overlay_);
@@ -187,24 +197,37 @@ void Overlay::release_device() {
     if (device_)   { device_->Release();   device_   = nullptr; }
 }
 
+// Any failure here leaves rtv_ null, so flag the device lost and let
+// begin_frame rebuild it. Returning false without the flag used to leave
+// end_frame rendering into a null target.
 bool Overlay::resize_swapchain(int w, int h) {
-    if (!swapchain_) return false;
+    if (!swapchain_ || !device_) { device_lost_ = true; return false; }
+    if (w <= 0 || h <= 0) return false;
+
     if (rtv_) { rtv_->Release(); rtv_ = nullptr; }
 
-    HRESULT hr = swapchain_->ResizeBuffers(0, (UINT)w, (UINT)h,
-                                            DXGI_FORMAT_UNKNOWN, 0);
+    HRESULT hr = swapchain_->ResizeBuffers(0, (UINT)w, (UINT)h, DXGI_FORMAT_UNKNOWN, 0);
     if (FAILED(hr)) { device_lost_ = true; return false; }
 
     ID3D11Texture2D* back_buf = nullptr;
-    swapchain_->GetBuffer(0, IID_PPV_ARGS(&back_buf));
-    if (!back_buf) return false;
-    device_->CreateRenderTargetView(back_buf, nullptr, &rtv_);
+    if (FAILED(swapchain_->GetBuffer(0, IID_PPV_ARGS(&back_buf))) || !back_buf) {
+        device_lost_ = true;
+        return false;
+    }
+    hr = device_->CreateRenderTargetView(back_buf, nullptr, &rtv_);
     back_buf->Release();
-    return rtv_ != nullptr;
+    if (FAILED(hr) || !rtv_) { device_lost_ = true; return false; }
+    return true;
 }
 
 void Overlay::sync_to_target() {
+    if (!hwnd_overlay_) return;
     if (!hwnd_target_) return;
+
+    // Minimised game reports a 0x0 client rect. Following it would resize us to
+    // nothing and make every projection divide by zero, so just hold position.
+    if (IsIconic(hwnd_target_)) return;
+
     RECT rc{};
     if (!GetClientRect(hwnd_target_, &rc)) return;
     POINT origin{};
@@ -213,10 +236,9 @@ void Overlay::sync_to_target() {
 
     int nw = rc.right  - rc.left;
     int nh = rc.bottom - rc.top;
+    if (nw <= 0 || nh <= 0) return;
 
-    SetWindowPos(hwnd_overlay_, HWND_TOPMOST,
-                 rc.left, rc.top, nw, nh,
-                 SWP_NOACTIVATE);
+    SetWindowPos(hwnd_overlay_, HWND_TOPMOST, rc.left, rc.top, nw, nh, SWP_NOACTIVATE);
 
     if (nw != width_ || nh != height_) {
         width_  = nw;
@@ -228,26 +250,32 @@ void Overlay::sync_to_target() {
 bool Overlay::begin_frame() {
     if (!device_) return false;
 
-    // Pump ALL pending messages — not just those for hwnd_overlay_.
-    // Some layered-window WM_ arrive on the thread queue with hwnd == nullptr;
-    // filtering to hwnd_overlay_ misses them and can freeze the overlay.
+    // Pump everything on the thread queue, not just hwnd_overlay_: some
+    // layered-window messages arrive with a null hwnd and filtering on our
+    // window drops them, which stalls the overlay.
     MSG msg{};
     while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
-        if (msg.message == WM_QUIT) return false;
+        if (msg.message == WM_QUIT) {
+            // Tell the caller to shut down. Returning false alone just made it
+            // sleep and retry forever.
+            quit_requested_ = true;
+            return false;
+        }
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
 
-    // Handle device loss
     if (device_lost_) {
         ImGui_ImplDX11_InvalidateDeviceObjects();
         release_device();
-        if (!create_device()) return false;
+        if (!create_device()) return false; // stays lost, retried next frame
         ImGui_ImplDX11_CreateDeviceObjects();
         device_lost_ = false;
     }
 
-    // Keep overlay above game window
+    // a failed resize can leave us without a target even when the device is fine
+    if (!rtv_ && !resize_swapchain(width_, height_)) return false;
+
     SetWindowPos(hwnd_overlay_, HWND_TOPMOST, 0, 0, 0, 0,
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 
@@ -260,8 +288,15 @@ bool Overlay::begin_frame() {
 void Overlay::end_frame() {
     ImGui::Render();
 
-    // Alpha=0 background → DWM sees fully transparent where we don't draw
-    float clear[4] = {0.f, 0.f, 0.f, 0.f};
+    // begin_frame can hand back a live device with a dead rtv_ if a resize
+    // failed mid-frame; clearing a null view is a crash, so bail and let the
+    // next begin_frame rebuild.
+    if (!context_ || !rtv_ || !swapchain_) {
+        device_lost_ = true;
+        return;
+    }
+
+    float clear[4] = {0.f, 0.f, 0.f, 0.f}; // alpha 0 -> DWM shows through
     context_->OMSetRenderTargets(1, &rtv_, nullptr);
     context_->ClearRenderTargetView(rtv_, clear);
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
@@ -272,23 +307,33 @@ void Overlay::end_frame() {
     }
 }
 
+// Gates SendInput. The old version returned true when no game window was found,
+// which meant the aimbot would move the mouse while the user was alt-tabbed in
+// a browser. Match on the game's PID instead: it survives the window being
+// recreated and it is never true for some unrelated app.
 bool Overlay::is_active() const {
     HWND fg = GetForegroundWindow();
+    if (!fg) return false;
     if (fg == hwnd_overlay_) return true;
     if (hwnd_target_ && fg == hwnd_target_) return true;
-    // If game window not found at init, check by class name as fallback
-    if (!hwnd_target_) {
-        HWND game = FindWindowW(L"UnityWndClass", nullptr);
-        if (game && fg == game) return true;
-        // No target found at all — allow aim so user can test
-        return true;
-    }
-    return false;
+
+    DWORD game_pid = Memory::get().pid();
+    if (!game_pid) return false; // not attached, nothing to aim at
+
+    DWORD fg_pid = 0;
+    GetWindowThreadProcessId(fg, &fg_pid);
+    return fg_pid == game_pid;
 }
 
-void Overlay::set_stream_proof(bool on) {
-    if (stream_proof_ == on) return;
-    stream_proof_ = on;
+// WDA_EXCLUDEFROMCAPTURE needs Win10 2004+. If it is refused, say so rather
+// than leaving the flag set and letting the user believe they are hidden.
+bool Overlay::set_stream_proof(bool on) {
+    if (!hwnd_overlay_) return false;
     DWORD aff = on ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE;
-    SetWindowDisplayAffinity(hwnd_overlay_, aff);
+    if (!SetWindowDisplayAffinity(hwnd_overlay_, aff)) {
+        if (on) stream_proof_ = false;
+        return false;
+    }
+    stream_proof_ = on;
+    return true;
 }

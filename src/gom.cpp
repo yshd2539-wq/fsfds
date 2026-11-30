@@ -4,52 +4,17 @@
 #include "resolver.h"
 #include <vector>
 #include <cstring>
+#include <algorithm>
 
-// IL2CPP static field resolution strategy (signature-free, patch-resilient):
+// No code signature here: find the Il2CppClass for Game.GameModel by its name
+// string, read its static_fields, slot 0 is GameModel*. Walking the metadata
+// instead of matching a byte pattern means a recompile doesn't break it — only
+// a Unity version bump that moves the struct does.
 //
-// 1. Scan GameAssembly.dll image for the string "Game.GameModel" in metadata.
-//    IL2CPP embeds class names in the binary for type resolution.
-// 2. Find the Il2CppTypeDefinition that references it.
-// 3. From the Il2CppTypeDefinition, follow static_fields_offset into the
-//    Il2CppClass (TypeInfo) → static_fields pointer → field 0 is GameModel*.
-//
-// Because this walks the IL2CPP runtime metadata structure rather than
-// scanning for a code pattern, it survives minor code recompilations.
-// If the metadata layout changes (Unity version bump), update the struct offsets below.
-//
-// Unity 6000.3.18f1 IL2CPP metadata struct offsets (from Unity source):
-//   Il2CppClass (TypeInfo):
-//     +0x00  Il2CppObject  (klass ptr, monitor)
-//     +0x10  image*
-//     +0x18  gc_desc*
-//     +0x20  name (const char*)
-//     +0x28  namespaze (const char*)
-//     +0x30  byval_arg (Il2CppType)
-//     +0x40  this_arg (Il2CppType)
-//     +0x50  element_class*
-//     +0x58  castClass*
-//     +0x60  declaringType*
-//     +0x68  parent*
-//     +0x70  generic_class*
-//     +0x78  typeMetadataHandle
-//     +0x80  interopData*
-//     +0x88  klass*
-//     +0x90  fields*
-//     +0x98  events*
-//     +0xA0  properties*
-//     +0xA8  methods*
-//     +0xB0  nestedTypes**
-//     +0xB8  implementedInterfaces**
-//     +0xC0  interfaceOffsets*
-//     +0xC8  static_fields*   ← this is what we want
-//     +0xD0  rgctxData*
-//     ...
-//     +0x108 instance_size (uint32)
-//     +0x10C actualSize
-//     ...
-//     +0x12C initialized_and_no_error (uint8)
-//
-// GameModel has exactly one pointer in its static_fields region = GameModel*
+// Il2CppClass, Unity 6000.3.x (only the fields used here):
+//     +0x20  name        (const char*)
+//     +0x28  namespaze   (const char*)
+//     +0xC8  static_fields*
 
 static constexpr uintptr_t IL2CPP_CLASS_STATIC_FIELDS = 0xC8;
 static constexpr uintptr_t IL2CPP_CLASS_NAME           = 0x20; // const char*
@@ -60,71 +25,101 @@ static bool read_cstr(uintptr_t addr, char* buf, size_t max_len) {
     return mem.read_buf(addr, buf, max_len);
 }
 
+// Why this mirrors the module into a local buffer first:
+// the obvious version walks the image 8 bytes at a time with one
+// NtReadVirtualMemory per step. On a ~60 MB GameAssembly that is 7.5M syscalls
+// *per name candidate*, and "GameModel" occurs dozens of times — minutes of
+// pegged CPU at startup, which is what the long "loading" hang was. Mirroring
+// costs ~60 bulk reads and the scan then runs at memory speed.
 uintptr_t GOM::scan_for_game_model_ptr() {
     auto& mem = Memory::get();
-    // We scan the GameAssembly.dll image for the name string "GameModel\0"
-    // then find the TypeInfo that points to it, then get static_fields.
-    // Scan limit: full module. Buffer scan in 4KB chunks.
 
     const uintptr_t base = mem.base();
-    const uintptr_t end  = base + mem.module_size();
-    const char target_name[] = "GameModel";
+    const uintptr_t size = mem.module_size();
+    if (!base || !size) return 0;
+
+    const char target_name[] = "GameModel"; // with the NUL
     const char target_ns[]   = "Game";
 
-    // Find all occurrences of "GameModel" string in the image
-    std::vector<uintptr_t> name_candidates;
+    // Mirror the image. Pages that refuse to read stay zero and simply never
+    // match anything, which is the behaviour we want.
+    std::vector<uint8_t> img;
+    try {
+        img.assign((size_t)size, 0);
+    } catch (...) {
+        return 0; // can't allocate: caller reports GOM unavailable
+    }
+
+    constexpr size_t CHUNK = 0x100000; // 1 MB
+    size_t pages_ok = 0, pages_total = 0;
+    for (size_t off = 0; off < (size_t)size; off += CHUNK) {
+        size_t n = std::min(CHUNK, (size_t)size - off);
+        ++pages_total;
+        if (mem.read_buf(base + off, img.data() + off, n)) ++pages_ok;
+    }
+    if (pages_ok == 0) return 0;
+
+    auto in_img = [&](uintptr_t va) -> bool {
+        return va >= base && va < base + size;
+    };
+
+    // Every "GameModel\0" in the image, as VAs
+    std::vector<uintptr_t> name_vas;
     {
-        constexpr size_t CHUNK = 0x1000;
-        std::vector<uint8_t> buf(CHUNK + sizeof(target_name));
-        for (uintptr_t cur = base; cur < end; cur += CHUNK) {
-            size_t read_size = std::min<size_t>(CHUNK + sizeof(target_name), end - cur);
-            if (!mem.read_buf(cur, buf.data(), read_size)) continue;
-            for (size_t i = 0; i + sizeof(target_name) <= read_size; ++i) {
-                if (memcmp(buf.data() + i, target_name, sizeof(target_name)) == 0) {
-                    name_candidates.push_back(cur + i);
-                }
+        const size_t tlen = sizeof(target_name); // includes NUL
+        if ((size_t)size >= tlen) {
+            for (size_t i = 0; i + tlen <= (size_t)size; ++i) {
+                if (img[i] == 'G' && memcmp(img.data() + i, target_name, tlen) == 0)
+                    name_vas.push_back(base + i);
             }
         }
     }
+    if (name_vas.empty()) return 0;
 
-    // For each candidate name address, search nearby for a TypeInfo that
-    // has name ptr == candidate and namespace ptr → "Game"
-    for (uintptr_t name_va : name_candidates) {
-        // Search for pointers to this string in the image (TypeInfo.name field)
-        for (uintptr_t cur = base; cur < end - 0x200; cur += 8) {
-            uintptr_t ptr_val = 0;
-            if (!mem.read(cur, ptr_val)) continue;
-            if (ptr_val != name_va) continue;
+    std::sort(name_vas.begin(), name_vas.end());
+    auto is_name_va = [&](uintptr_t v) -> bool {
+        return std::binary_search(name_vas.begin(), name_vas.end(), v);
+    };
 
-            // Candidate TypeInfo at cur - IL2CPP_CLASS_NAME
-            uintptr_t typeinfo = cur - IL2CPP_CLASS_NAME;
+    // One aligned pass over the image looking for a TypeInfo.name slot that
+    // points at any of those strings.
+    for (size_t off = 0; off + 8 <= (size_t)size; off += 8) {
+        uintptr_t ptr_val;
+        memcpy(&ptr_val, img.data() + off, sizeof(ptr_val));
+        if (!ptr_val || !is_name_va(ptr_val)) continue;
 
-            // Verify namespace
-            uintptr_t ns_ptr = 0;
-            if (!mem.read(typeinfo + IL2CPP_CLASS_NAMESPACE, ns_ptr) || !ns_ptr) continue;
-            char ns_buf[16] = {};
-            if (!read_cstr(ns_ptr, ns_buf, sizeof(ns_buf)-1)) continue;
-            if (strncmp(ns_buf, target_ns, sizeof(target_ns)-1) != 0) continue;
+        uintptr_t name_slot = base + off;
+        if (name_slot < base + IL2CPP_CLASS_NAME) continue;
+        uintptr_t typeinfo = name_slot - IL2CPP_CLASS_NAME;
 
-            // Get static_fields pointer
-            uintptr_t static_fields = 0;
-            if (!mem.read(typeinfo + IL2CPP_CLASS_STATIC_FIELDS, static_fields)) continue;
-            if (!static_fields) continue;
-
-            // static_fields[0] should be a valid heap pointer to GameModel
-            uintptr_t game_model_candidate = 0;
-            if (!mem.read(static_fields, game_model_candidate)) continue;
-            if (!game_model_candidate) continue;
-
-            // Plausibility: read the klass pointer of the object (Il2CppObject.klass at +0x0)
-            // and check it points back into GameAssembly
-            uintptr_t obj_klass = 0;
-            if (!mem.read(game_model_candidate, obj_klass)) continue;
-            if (!mem.addr_in_module(obj_klass)) continue;
-
-            // Looks good — static_fields is the pointer we want to cache
-            return static_fields; // VA holding GameModel*
+        // namespace must be "Game"
+        uintptr_t ns_ptr = 0;
+        if (in_img(typeinfo + IL2CPP_CLASS_NAMESPACE + 8)) {
+            memcpy(&ns_ptr, img.data() + (typeinfo + IL2CPP_CLASS_NAMESPACE - base), sizeof(ns_ptr));
+        } else if (!mem.read(typeinfo + IL2CPP_CLASS_NAMESPACE, ns_ptr)) {
+            continue;
         }
+        if (!ns_ptr) continue;
+
+        char ns_buf[16] = {};
+        if (in_img(ns_ptr + sizeof(ns_buf))) {
+            memcpy(ns_buf, img.data() + (ns_ptr - base), sizeof(ns_buf) - 1);
+        } else if (!read_cstr(ns_ptr, ns_buf, sizeof(ns_buf) - 1)) {
+            continue;
+        }
+        ns_buf[sizeof(ns_buf) - 1] = '\0';
+        if (strcmp(ns_buf, target_ns) != 0) continue;
+
+        // static_fields lives on the runtime heap, not in the image, so this
+        // one is a live read.
+        uintptr_t static_fields = 0;
+        if (!mem.read_obj_ptr(typeinfo + IL2CPP_CLASS_STATIC_FIELDS, static_fields)) continue;
+
+        // slot 0 should hold GameModel*, and its klass should point back here
+        uintptr_t game_model = 0;
+        if (!mem.read_verified_obj(static_fields, game_model)) continue;
+
+        return static_fields; // VA of the slot, not the object
     }
     return 0;
 }
@@ -138,63 +133,46 @@ bool GOM::find_game_model() {
     return true;
 }
 
+// Required hops stop the walk and name themselves in failed_at. Optional hops
+// (vehicles, camera, local player) are null in the lobby and must not abort —
+// failing the whole chain on one of them took the ESP down with it.
 bool GOM::update(BattleState& out) {
     out = {};
-    if (!game_model_ptr_va_) return false;
+    if (!game_model_ptr_va_) { out.failed_at = "GameModel slot not resolved"; return false; }
 
     auto& mem = Memory::get();
 
-    // Read GameModel*
-    uintptr_t game_model = 0;
-    if (!mem.read(game_model_ptr_va_, game_model) || !game_model) return false;
-    // Validate: klass ptr inside module
-    uintptr_t klass = 0;
-    if (!mem.read(game_model, klass) || !mem.addr_in_module(klass)) return false;
-    out.game_model = game_model;
+    if (!mem.read_verified_obj(game_model_ptr_va_, out.game_model)) {
+        out.failed_at = "GameModel (slot empty / not in battle)";
+        return false;
+    }
+    if (!mem.read_obj_ptr(out.game_model + offsets::GM_BATTLE_MODEL, out.battle_model)) {
+        out.failed_at = "GameModel->BattleModel +0x10";
+        return false;
+    }
+    if (!mem.read_obj_ptr(out.battle_model + offsets::BM_BATTLE_ENTITIES, out.battle_entities)) {
+        out.failed_at = "BattleModel->BattleEntitiesModel +0x90";
+        return false;
+    }
+    if (!mem.read_obj_ptr(out.battle_entities + offsets::BEM_WORLD_ENTITIES, out.world_entities)) {
+        out.failed_at = "BattleEntitiesModel->WorldEntitiesModel +0x60";
+        return false;
+    }
 
-    // GameModel → BattleModel
-    uintptr_t battle_model = 0;
-    if (!mem.read(game_model + offsets::GM_BATTLE_MODEL, battle_model) || !battle_model) return false;
-    out.battle_model = battle_model;
+    // optional from here down
+    mem.read_obj_ptr(out.battle_model + offsets::BM_VEHICLES_MODEL, out.vehicles_client);
+    mem.read_obj_ptr(out.battle_model + offsets::BM_BATTLE_CAMERA,  out.battle_camera);
+    mem.read_obj_ptr(out.battle_entities + offsets::BEM_PLAYER,     out.local_player);
 
-    // BattleModel → BattleEntitiesModel
-    uintptr_t battle_entities = 0;
-    if (!mem.read(battle_model + offsets::BM_BATTLE_ENTITIES, battle_entities) || !battle_entities) return false;
-    out.battle_entities = battle_entities;
-
-    // BattleEntitiesModel → WorldEntitiesModel
-    uintptr_t world_entities = 0;
-    if (!mem.read(battle_entities + offsets::BEM_WORLD_ENTITIES, world_entities) || !world_entities) return false;
-    out.world_entities = world_entities;
-
-    // BattleModel → VehiclesClientModel
-    uintptr_t vehicles = 0;
-    if (!mem.read(battle_model + offsets::BM_VEHICLES_MODEL, vehicles) || !vehicles) return false;
-    out.vehicles_client = vehicles;
-
-    // BattleModel → BattleCameraModel (may be null in freeroam — not fatal)
-    uintptr_t camera = 0;
-    mem.read(battle_model + offsets::BM_BATTLE_CAMERA, camera);
-    out.battle_camera = camera; // 0 = no camera data, cam.is_valid stays false
-
-    // BattleEntitiesModel → local PlayerEntityModel (may be null in freeroam)
-    uintptr_t local_player = 0;
-    mem.read(battle_entities + offsets::BEM_PLAYER, local_player);
-    out.local_player = local_player;
-
-    // in_battle = true only when ALL pointers resolved and local player exists.
-    // world_entities being valid is enough to draw ESP in freeroam even if
-    // in_battle is false — main.cpp checks world_entities directly.
-    out.in_battle = (camera != 0 && local_player != 0);
-    return true; // return true = chain is live, even if not in full battle
+    out.in_battle = (out.battle_camera != 0 && out.local_player != 0);
+    out.failed_at = nullptr;
+    return true;
 }
 
+// Dead end: the camera address comes from BattleState, not the resolver.
+// EntityReader::read_camera(bs, out) is the real path. Kept only because the
+// header still declares it.
 bool GOM::read_camera(Vec3& pos, Quat& rot) const {
-    auto& mem = Memory::get();
-    uintptr_t camera_va = Resolver::get().game_model_va(); // wrong field — fix below
-    // Camera VA comes from BattleState, not resolver. This is called with cached state.
-    // See entity_reader.h ReadCamera() instead — camera reads happen there with the
-    // BattleState.battle_camera address passed in.
-    (void)pos; (void)rot; (void)camera_va;
-    return false; // Use entity_reader::read_camera(BattleState&, ...) instead
+    (void)pos; (void)rot;
+    return false;
 }

@@ -84,14 +84,17 @@ struct LootEspConfig {
 };
 
 struct AimConfig {
-    bool    enabled     = true;
-    int     hold_key    = 0x05;  // VK_XBUTTON1 (mouse side button)
-    float   fov         = 8.f;   // degrees [UNCALIBRATED]
-    float   smoothing   = 12.f;  // higher = slower [UNCALIBRATED]
-    float   jitter_x    = 0.3f;  // px [UNCALIBRATED]
-    float   jitter_y    = 0.2f;  // px [UNCALIBRATED]
-    bool    vis_check   = true;
-    // per-weapon profiles are handled in-code (profile index matched by entity weapon id)
+    bool    enabled      = true;
+    int     hold_key     = VK_RBUTTON; // M2
+    float   fov          = 8.f;   // degrees [UNCALIBRATED]
+    float   smoothing    = 12.f;  // higher = slower [UNCALIBRATED]
+    float   jitter_x     = 0.3f;  // px [UNCALIBRATED]
+    float   jitter_y     = 0.2f;  // px [UNCALIBRATED]
+    float   max_distance = 300.f; // don't lock past this [UNCALIBRATED]
+    float   max_move_px  = 18.f;  // per-frame cap; the server-safety knob [UNCALIBRATED]
+    bool    target_dead  = false; // lock dead bodies too
+    bool    vis_check    = true;
+    // weapon profiles live in aim.cpp, matched on weapon id
 };
 
 struct RadarConfig {
@@ -108,10 +111,27 @@ struct RadarConfig {
 };
 
 struct OverlayConfig {
-    bool stream_proof  = true;
+    bool  stream_proof = true;
     float font_scale   = 1.0f;
-    bool show_fps      = false;
-    int  hotkey_menu   = VK_INSERT;
+    int   hotkey_menu  = VK_INSERT;
+};
+
+// Projection. This used to be a literal 60.f copy-pasted into main.cpp, aim.cpp
+// and esp.cpp, all three of which had to agree or the FOV circle would lie about
+// where the aimbot actually locks. One value, tunable at runtime.
+//
+// Calibrating camera_fov: put the crosshair on something, strafe until it sits at
+// the screen edge, and adjust until ESP boxes stay glued to players across the
+// whole screen. Too low = boxes drift outward from centre, too high = inward.
+struct ViewConfig {
+    float camera_fov = 60.f; // vertical, degrees [UNCALIBRATED]
+    float near_z     = 0.3f;
+    float far_z      = 2000.f;
+
+    // The maths assumes BattleCameraModel.Orientation is the camera's world
+    // rotation. If it turns out to be stored pre-inverted, the whole ESP comes
+    // out mirrored — tick this instead of waiting for a rebuild.
+    bool invert_camera_quat = false;
 };
 
 struct Config {
@@ -121,11 +141,16 @@ struct Config {
     AimConfig        aim;
     RadarConfig      radar;
     OverlayConfig    overlay;
+    ViewConfig       view;
 
     std::string profile_name = "default";
 
     bool load(const std::string& path);
     bool save(const std::string& path) const;
+
+    // Clamps everything that feeds a divisor, a loop bound or SendInput.
+    // Runs after load; call again if values are set programmatically.
+    void sanitize();
 
     static Config& get();
 };
