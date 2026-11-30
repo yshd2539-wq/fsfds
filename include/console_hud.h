@@ -14,8 +14,11 @@
 
 namespace ConsoleHud {
 
-static HANDLE g_hout = INVALID_HANDLE_VALUE;
-static std::mutex g_mtx;
+// inline, not static: static in a header gives every translation unit its own
+// handle and its own mutex, so init() in one file leaves the others holding
+// INVALID_HANDLE_VALUE and the lock guards nothing across files.
+inline HANDLE g_hout = INVALID_HANDLE_VALUE;
+inline std::mutex g_mtx;
 
 enum Color : WORD {
     COL_DEFAULT = FOREGROUND_RED | FOREGROUND_GREEN | FOREGROUND_BLUE,
@@ -27,12 +30,12 @@ enum Color : WORD {
     COL_GRAY    = FOREGROUND_RED  | FOREGROUND_GREEN | FOREGROUND_BLUE,
 };
 
-static void set_col(Color c) {
+inline void set_col(Color c) {
     if (g_hout != INVALID_HANDLE_VALUE)
         SetConsoleTextAttribute(g_hout, (WORD)c);
 }
 
-static void init() {
+inline void init() {
     AllocConsole();
 
     // ── Re-wire CRT stdout/stderr onto the new console ────────────────────────
@@ -82,7 +85,7 @@ static void init() {
     fflush(stdout);
 }
 
-static void print_ts() {
+inline void print_ts() {
     SYSTEMTIME st{};
     GetLocalTime(&st);
     set_col(COL_GRAY);
@@ -90,7 +93,7 @@ static void print_ts() {
     set_col(COL_DEFAULT);
 }
 
-static void log(const char* msg, Color col = COL_DEFAULT) {
+inline void log(const char* msg, Color col = COL_DEFAULT) {
     std::lock_guard<std::mutex> lk(g_mtx);
     print_ts();
     set_col(col);
@@ -99,24 +102,13 @@ static void log(const char* msg, Color col = COL_DEFAULT) {
     fflush(stdout);
 }
 
-static void log_ok(const char* msg)   { log(msg, COL_GREEN);  }
-static void log_warn(const char* msg) { log(msg, COL_YELLOW); }
-static void log_err(const char* msg)  { log(msg, COL_RED);    }
-static void log_info(const char* msg) { log(msg, COL_CYAN);   }
+inline void log_ok(const char* msg)   { log(msg, COL_GREEN);  }
+inline void log_warn(const char* msg) { log(msg, COL_YELLOW); }
+inline void log_err(const char* msg)  { log(msg, COL_RED);    }
+inline void log_info(const char* msg) { log(msg, COL_CYAN);   }
 
-static void set_status(const char* msg, Color col = COL_YELLOW) {
-    std::lock_guard<std::mutex> lk(g_mtx);
-    CONSOLE_SCREEN_BUFFER_INFO csbi{};
-    GetConsoleScreenBufferInfo(g_hout, &csbi);
-    COORD pos = {0, csbi.dwCursorPosition.Y};
-    SetConsoleCursorPosition(g_hout, pos);
-    set_col(col);
-    printf("  >> %-100s", msg);
-    set_col(COL_DEFAULT);
-    fflush(stdout);
-}
 
-static void separator() {
+inline void separator() {
     std::lock_guard<std::mutex> lk(g_mtx);
     set_col(COL_GRAY);
     printf("  -------------------------------------------------------------------------\n");
@@ -124,7 +116,7 @@ static void separator() {
     fflush(stdout);
 }
 
-static void close_console() {
+inline void close_console() {
     FreeConsole();
 }
 
