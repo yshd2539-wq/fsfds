@@ -35,31 +35,49 @@ bool Config::load(const std::string& path) {
 
     if (j.contains("esp")) {
         auto& e = j["esp"];
-        safe_get(e, "enabled",          esp.enabled);
-        safe_get(e, "box",              esp.box);
-        safe_get(e, "skeleton",         esp.skeleton);
-        safe_get(e, "name",             esp.name);
-        safe_get(e, "distance",         esp.distance);
-        safe_get(e, "snapline",         esp.snapline);
-        safe_get(e, "visibility_check", esp.visibility_check);
-        safe_get(e, "max_distance",     esp.max_distance);
-        safe_get_colour(e, "col_visible",   esp.col_visible);
-        safe_get_colour(e, "col_invisible", esp.col_invisible);
-        safe_get_colour(e, "col_dead",      esp.col_dead);
+        safe_get(e, "enabled",           esp.enabled);
+        safe_get(e, "box",               esp.box);
+        safe_get(e, "box_corner_style",  esp.box_corner_style);
+        safe_get(e, "box_fill",          esp.box_fill);
+        safe_get(e, "box_thickness",     esp.box_thickness);
+        safe_get(e, "corner_len_frac",   esp.corner_len_frac);
+        safe_get(e, "skeleton",          esp.skeleton);
+        safe_get(e, "name",              esp.name);
+        safe_get(e, "distance",          esp.distance);
+        safe_get(e, "snapline",          esp.snapline);
+        safe_get(e, "health_bar",        esp.health_bar);
+        safe_get(e, "armor_bar",         esp.armor_bar);
+        safe_get(e, "in_vehicle_icon",   esp.in_vehicle_icon);
+        safe_get(e, "show_dead",         esp.show_dead);
+        safe_get(e, "aim_fov_circle",    esp.aim_fov_circle);
+        safe_get(e, "visibility_check",  esp.visibility_check);
+        safe_get(e, "max_distance",      esp.max_distance);
+        safe_get_colour(e, "col_visible",    esp.col_visible);
+        safe_get_colour(e, "col_invisible",  esp.col_invisible);
+        safe_get_colour(e, "col_dead",       esp.col_dead);
+        safe_get_colour(e, "col_in_vehicle", esp.col_in_vehicle);
+        safe_get_colour(e, "col_skeleton",   esp.col_skeleton);
+        safe_get_colour(e, "col_snapline",   esp.col_snapline);
+        safe_get_colour(e, "col_fov_circle", esp.col_fov_circle);
     }
 
     if (j.contains("vehicle_esp")) {
         auto& v = j["vehicle_esp"];
-        safe_get(v, "enabled",        vehicle_esp.enabled);
-        safe_get(v, "box",            vehicle_esp.box);
-        safe_get(v, "heading_shade",  vehicle_esp.heading_shade);
-        safe_get(v, "tracer",         vehicle_esp.tracer);
-        safe_get(v, "speed",          vehicle_esp.speed);
-        safe_get(v, "engine_state",   vehicle_esp.engine_state);
-        safe_get(v, "driver_name",    vehicle_esp.driver_name);
-        safe_get(v, "max_distance",   vehicle_esp.max_distance);
+        safe_get(v, "enabled",          vehicle_esp.enabled);
+        safe_get(v, "box",              vehicle_esp.box);
+        safe_get(v, "box_corner_style", vehicle_esp.box_corner_style);
+        safe_get(v, "box_thickness",    vehicle_esp.box_thickness);
+        safe_get(v, "corner_len_frac",  vehicle_esp.corner_len_frac);
+        safe_get(v, "heading_arrow",    vehicle_esp.heading_arrow);
+        safe_get(v, "tracer",           vehicle_esp.tracer);
+        safe_get(v, "speed",            vehicle_esp.speed);
+        safe_get(v, "engine_state",     vehicle_esp.engine_state);
+        safe_get(v, "driver_name",      vehicle_esp.driver_name);
+        safe_get(v, "show_distance",    vehicle_esp.show_distance);
+        safe_get(v, "max_distance",     vehicle_esp.max_distance);
         safe_get_colour(v, "col_moving", vehicle_esp.col_moving);
         safe_get_colour(v, "col_parked", vehicle_esp.col_parked);
+        safe_get_colour(v, "col_arrow",  vehicle_esp.col_arrow);
     }
 
     if (j.contains("loot_esp")) {
@@ -115,30 +133,48 @@ bool Config::save(const std::string& path) const {
     j["profile_name"] = profile_name;
 
     j["esp"] = {
-        {"enabled",          esp.enabled},
-        {"box",              esp.box},
-        {"skeleton",         esp.skeleton},
-        {"name",             esp.name},
-        {"distance",         esp.distance},
-        {"snapline",         esp.snapline},
-        {"visibility_check", esp.visibility_check},
-        {"max_distance",     esp.max_distance},
-        {"col_visible",      json::array({esp.col_visible.r, esp.col_visible.g, esp.col_visible.b, esp.col_visible.a})},
-        {"col_invisible",    json::array({esp.col_invisible.r, esp.col_invisible.g, esp.col_invisible.b, esp.col_invisible.a})},
-        {"col_dead",         json::array({esp.col_dead.r, esp.col_dead.g, esp.col_dead.b, esp.col_dead.a})},
+        {"enabled",           esp.enabled},
+        {"box",               esp.box},
+        {"box_corner_style",  esp.box_corner_style},
+        {"box_fill",          esp.box_fill},
+        {"box_thickness",     esp.box_thickness},
+        {"corner_len_frac",   esp.corner_len_frac},
+        {"skeleton",          esp.skeleton},
+        {"name",              esp.name},
+        {"distance",          esp.distance},
+        {"snapline",          esp.snapline},
+        {"health_bar",        esp.health_bar},
+        {"armor_bar",         esp.armor_bar},
+        {"in_vehicle_icon",   esp.in_vehicle_icon},
+        {"show_dead",         esp.show_dead},
+        {"aim_fov_circle",    esp.aim_fov_circle},
+        {"visibility_check",  esp.visibility_check},
+        {"max_distance",      esp.max_distance},
+        {"col_visible",       json::array({esp.col_visible.r,    esp.col_visible.g,    esp.col_visible.b,    esp.col_visible.a})},
+        {"col_invisible",     json::array({esp.col_invisible.r,  esp.col_invisible.g,  esp.col_invisible.b,  esp.col_invisible.a})},
+        {"col_dead",          json::array({esp.col_dead.r,       esp.col_dead.g,       esp.col_dead.b,       esp.col_dead.a})},
+        {"col_in_vehicle",    json::array({esp.col_in_vehicle.r, esp.col_in_vehicle.g, esp.col_in_vehicle.b, esp.col_in_vehicle.a})},
+        {"col_skeleton",      json::array({esp.col_skeleton.r,   esp.col_skeleton.g,   esp.col_skeleton.b,   esp.col_skeleton.a})},
+        {"col_snapline",      json::array({esp.col_snapline.r,   esp.col_snapline.g,   esp.col_snapline.b,   esp.col_snapline.a})},
+        {"col_fov_circle",    json::array({esp.col_fov_circle.r, esp.col_fov_circle.g, esp.col_fov_circle.b, esp.col_fov_circle.a})},
     };
 
     j["vehicle_esp"] = {
-        {"enabled",       vehicle_esp.enabled},
-        {"box",           vehicle_esp.box},
-        {"heading_shade", vehicle_esp.heading_shade},
-        {"tracer",        vehicle_esp.tracer},
-        {"speed",         vehicle_esp.speed},
-        {"engine_state",  vehicle_esp.engine_state},
-        {"driver_name",   vehicle_esp.driver_name},
-        {"max_distance",  vehicle_esp.max_distance},
-        {"col_moving",    json::array({vehicle_esp.col_moving.r, vehicle_esp.col_moving.g, vehicle_esp.col_moving.b, vehicle_esp.col_moving.a})},
-        {"col_parked",    json::array({vehicle_esp.col_parked.r, vehicle_esp.col_parked.g, vehicle_esp.col_parked.b, vehicle_esp.col_parked.a})},
+        {"enabled",          vehicle_esp.enabled},
+        {"box",              vehicle_esp.box},
+        {"box_corner_style", vehicle_esp.box_corner_style},
+        {"box_thickness",    vehicle_esp.box_thickness},
+        {"corner_len_frac",  vehicle_esp.corner_len_frac},
+        {"heading_arrow",    vehicle_esp.heading_arrow},
+        {"tracer",           vehicle_esp.tracer},
+        {"speed",            vehicle_esp.speed},
+        {"engine_state",     vehicle_esp.engine_state},
+        {"driver_name",      vehicle_esp.driver_name},
+        {"show_distance",    vehicle_esp.show_distance},
+        {"max_distance",     vehicle_esp.max_distance},
+        {"col_moving",       json::array({vehicle_esp.col_moving.r, vehicle_esp.col_moving.g, vehicle_esp.col_moving.b, vehicle_esp.col_moving.a})},
+        {"col_parked",       json::array({vehicle_esp.col_parked.r, vehicle_esp.col_parked.g, vehicle_esp.col_parked.b, vehicle_esp.col_parked.a})},
+        {"col_arrow",        json::array({vehicle_esp.col_arrow.r,  vehicle_esp.col_arrow.g,  vehicle_esp.col_arrow.b,  vehicle_esp.col_arrow.a})},
     };
 
     j["loot_esp"] = {

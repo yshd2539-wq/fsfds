@@ -261,6 +261,7 @@ void esp_draw_players(const std::vector<PlayerData>& players,
                       const CameraData& cam,
                       const Matrix4x4& view_proj)
 {
+    (void)cam; // LOS check requires write-access to process — EAC-unsafe; deferred
     auto& cfg = Config::get().esp;
     if (!cfg.enabled) return;
 

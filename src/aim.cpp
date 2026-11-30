@@ -236,7 +236,7 @@ static float fov_to_px(float fov_deg, int sh) {
 //
 // [UNCALIBRATED] relies on CAMERA_FOV_DEG being correct.
 static Vec2 aim_delta_px(const Vec3& aim_world, const Vec3& cam_pos, const Quat& cam_rot,
-                          int sw, int sh)
+                          int /*sw*/, int sh)
 {
     Vec3 dir = {
         aim_world.x - cam_pos.x,
@@ -433,6 +433,7 @@ void aim_update(const std::vector<PlayerData>& players,
                 const PlayerData& local,
                 const CameraData& cam)
 {
+    (void)local; // weapon_id defaulted to -1 until weapon slot offset is confirmed from dump
     auto& cfg = Config::get().aim;
     auto& ov  = Overlay::get();
 

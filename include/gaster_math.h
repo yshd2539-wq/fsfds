@@ -83,7 +83,6 @@ struct Matrix4x4 {
 // [UNCALIBRATED] fov_y_deg: match game's actual vertical FOV.
 inline Matrix4x4 build_proj_matrix(float fov_y_deg, float aspect, float near_z, float far_z) {
     float f   = 1.f / std::tanf(fov_y_deg * (3.14159265f / 180.f) * 0.5f);
-    float nf  = near_z / (near_z - far_z);
     Matrix4x4 p{};
     p.m[0][0] = f / aspect;
     p.m[1][1] = f;
