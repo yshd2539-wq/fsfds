@@ -1,4 +1,5 @@
 #pragma once
+#include <Windows.h>   // VK_INSERT and other VK_* constants
 #include <string>
 #include <cstdint>
 #include <array>

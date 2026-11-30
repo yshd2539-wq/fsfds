@@ -391,7 +391,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
         // ── GOM update (every 500 ms is enough — game model ptr is stable) ───
         ULONGLONG now = GetTickCount64();
         if (now - last_gom_tick > 500) {
-            GOM::update(bs);
+            GOM::get().update(bs);
             last_gom_tick = now;
         }
 

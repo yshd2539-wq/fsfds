@@ -1,5 +1,15 @@
 #pragma once
+// winternl.h must come before Windows.h to expose NTSTATUS / NT_SUCCESS / NTAPI
+// without pulling in the full DDK. Define WIN32_NO_STATUS so that Windows.h
+// does not redefine NTSTATUS after us.
+#define WIN32_NO_STATUS
 #include <Windows.h>
+#undef WIN32_NO_STATUS
+#include <winternl.h>
+// NT_SUCCESS is not in winternl.h on all SDKs — define it ourselves if missing.
+#ifndef NT_SUCCESS
+#  define NT_SUCCESS(Status) (((NTSTATUS)(Status)) >= 0)
+#endif
 #include <TlHelp32.h>
 #include <cstdint>
 #include <string>
