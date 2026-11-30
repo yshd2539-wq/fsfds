@@ -13,6 +13,13 @@
 
 static constexpr wchar_t WNDCLASS_NAME[] = L"GasterOverlay_v1";
 
+// IDC_ARROW is an integer resource id that MAKEINTRESOURCE casts to a pointer,
+// so it picks up the ANSI charset here and won't bind to LoadCursorW. The
+// charset is meaningless for an integer id, hence the cast.
+static HCURSOR arrow_cursor() {
+    return LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+}
+
 // Forward-declare ImGui win32 message handler
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
@@ -24,7 +31,7 @@ static LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
         // wait spinner, forever. Claim the arrow on every hit-test.
         case WM_SETCURSOR:
             if (LOWORD(lp) == HTCLIENT) {
-                SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+                SetCursor(arrow_cursor());
                 return TRUE;
             }
             break;
@@ -83,7 +90,7 @@ bool Overlay::create_window(HWND target) {
     wc.lpfnWndProc   = OverlayWndProc;
     wc.hInstance     = GetModuleHandleW(nullptr);
     wc.lpszClassName = WNDCLASS_NAME;
-    wc.hCursor       = LoadCursorW(nullptr, IDC_ARROW); // see WM_SETCURSOR above
+    wc.hCursor       = arrow_cursor(); // see WM_SETCURSOR above
     RegisterClassExW(&wc); // may fail if already registered — that's fine
 
     // Get target window rect for initial position/size
