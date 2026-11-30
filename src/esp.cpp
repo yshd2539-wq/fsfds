@@ -1,6 +1,6 @@
 #include "entity_reader.h"
 #include "config.h"
-#include "math.h"
+#include "gaster_math.h"
 #include "overlay.h"
 #include <imgui.h>
 #include <cstdio>

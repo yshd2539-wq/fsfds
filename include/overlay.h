@@ -2,7 +2,7 @@
 #include <d3d11.h>
 #include <dxgi.h>
 #include <windows.h>
-#include "math.h"
+#include "gaster_math.h"
 
 // EAC vector: own overlay window, D3D11 swapchain — not injected into game process.
 // Window class and capture behaviour are distinct from the game window.

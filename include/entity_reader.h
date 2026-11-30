@@ -1,5 +1,5 @@
 #pragma once
-#include "math.h"
+#include "gaster_math.h"
 #include "gom.h"
 #include <vector>
 #include <cstdint>

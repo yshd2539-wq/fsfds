@@ -1,6 +1,6 @@
 #pragma once
 #include <cstdint>
-#include "math.h"
+#include "gaster_math.h"
 
 // GOM (Game Object Manager) chain walker.
 // Finds GameModel* via IL2CPP static field sig scan, then walks:

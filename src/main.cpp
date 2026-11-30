@@ -4,7 +4,7 @@
 #include "entity_reader.h"
 #include "config.h"
 #include "overlay.h"
-#include "math.h"
+#include "gaster_math.h"
 
 #include <imgui.h>
 #include <imgui_impl_dx11.h>
