@@ -1,0 +1,64 @@
+{
+    "profile_name": "default",
+    "esp": {
+        "enabled": true,
+        "box": true,
+        "skeleton": true,
+        "name": true,
+        "distance": true,
+        "snapline": false,
+        "visibility_check": true,
+        "max_distance": 300.0,
+        "col_visible":   [0.0, 1.0, 0.0, 1.0],
+        "col_invisible": [1.0, 0.0, 0.0, 1.0],
+        "col_dead":      [0.5, 0.5, 0.5, 0.6]
+    },
+    "vehicle_esp": {
+        "enabled": true,
+        "box": true,
+        "heading_shade": true,
+        "tracer": false,
+        "speed": true,
+        "engine_state": true,
+        "driver_name": true,
+        "max_distance": 400.0,
+        "col_moving": [1.0, 0.8, 0.0, 1.0],
+        "col_parked": [0.6, 0.6, 1.0, 0.8]
+    },
+    "loot_esp": {
+        "enabled": true,
+        "show_id": false,
+        "show_dist": true,
+        "show_dot": true,
+        "max_distance": 150.0,
+        "max_items": 64,
+        "col_loot": [1.0, 0.85, 0.0, 1.0]
+    },
+    "aim": {
+        "enabled": true,
+        "hold_key": 5,
+        "fov": 8.0,
+        "smoothing": 12.0,
+        "jitter_x": 0.3,
+        "jitter_y": 0.2,
+        "vis_check": true
+    },
+    "radar": {
+        "enabled": true,
+        "range": 200.0,
+        "size": 200.0,
+        "pos_x": 20.0,
+        "pos_y": 20.0,
+        "show_players": true,
+        "show_vehicles": true,
+        "col_player":  [0.0, 1.0, 0.0, 1.0],
+        "col_vehicle": [1.0, 1.0, 0.0, 0.8],
+        "col_self":    [0.0, 0.8, 1.0, 1.0]
+    },
+    "overlay": {
+        "stream_proof": true,
+        "font_scale": 1.0,
+        "show_fps": false,
+        "hotkey_menu": 45
+    }
+}

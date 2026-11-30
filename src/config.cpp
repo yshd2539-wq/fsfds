@@ -1,0 +1,196 @@
+#include "config.h"
+#include <nlohmann/json.hpp>
+#include <fstream>
+
+using json = nlohmann::json;
+
+// ── RGBA helpers ─────────────────────────────────────────────────────────────
+static void to_json(json& j, const ColourRGBA& c) {
+    j = json::array({c.r, c.g, c.b, c.a});
+}
+static void from_json(const json& j, ColourRGBA& c) {
+    if (j.is_array() && j.size() == 4) {
+        c.r = j[0]; c.g = j[1]; c.b = j[2]; c.a = j[3];
+    }
+}
+
+// ── safe_get: ignore missing keys ────────────────────────────────────────────
+template<typename T>
+static void safe_get(const json& j, const char* key, T& out) {
+    if (j.contains(key)) {
+        try { j.at(key).get_to(out); } catch (...) {}
+    }
+}
+static void safe_get_colour(const json& j, const char* key, ColourRGBA& out) {
+    if (j.contains(key)) {
+        try { from_json(j.at(key), out); } catch (...) {}
+    }
+}
+
+// ── Load ─────────────────────────────────────────────────────────────────────
+bool Config::load(const std::string& path) {
+    std::ifstream f(path);
+    if (!f.is_open()) return false;
+    json j;
+    try { f >> j; } catch (...) { return false; }
+
+    safe_get(j, "profile_name", profile_name);
+
+    if (j.contains("esp")) {
+        auto& e = j["esp"];
+        safe_get(e, "enabled",          esp.enabled);
+        safe_get(e, "box",              esp.box);
+        safe_get(e, "skeleton",         esp.skeleton);
+        safe_get(e, "name",             esp.name);
+        safe_get(e, "distance",         esp.distance);
+        safe_get(e, "snapline",         esp.snapline);
+        safe_get(e, "visibility_check", esp.visibility_check);
+        safe_get(e, "max_distance",     esp.max_distance);
+        safe_get_colour(e, "col_visible",   esp.col_visible);
+        safe_get_colour(e, "col_invisible", esp.col_invisible);
+        safe_get_colour(e, "col_dead",      esp.col_dead);
+    }
+
+    if (j.contains("vehicle_esp")) {
+        auto& v = j["vehicle_esp"];
+        safe_get(v, "enabled",        vehicle_esp.enabled);
+        safe_get(v, "box",            vehicle_esp.box);
+        safe_get(v, "heading_shade",  vehicle_esp.heading_shade);
+        safe_get(v, "tracer",         vehicle_esp.tracer);
+        safe_get(v, "speed",          vehicle_esp.speed);
+        safe_get(v, "engine_state",   vehicle_esp.engine_state);
+        safe_get(v, "driver_name",    vehicle_esp.driver_name);
+        safe_get(v, "max_distance",   vehicle_esp.max_distance);
+        safe_get_colour(v, "col_moving", vehicle_esp.col_moving);
+        safe_get_colour(v, "col_parked", vehicle_esp.col_parked);
+    }
+
+    if (j.contains("loot_esp")) {
+        auto& l = j["loot_esp"];
+        safe_get(l, "enabled",      loot_esp.enabled);
+        safe_get(l, "show_id",      loot_esp.show_id);
+        safe_get(l, "show_dist",    loot_esp.show_dist);
+        safe_get(l, "show_dot",     loot_esp.show_dot);
+        safe_get(l, "max_distance", loot_esp.max_distance);
+        safe_get(l, "max_items",    loot_esp.max_items);
+        safe_get_colour(l, "col_loot", loot_esp.col_loot);
+    }
+
+    if (j.contains("aim")) {
+        auto& a = j["aim"];
+        safe_get(a, "enabled",   aim.enabled);
+        safe_get(a, "hold_key",  aim.hold_key);
+        safe_get(a, "fov",       aim.fov);
+        safe_get(a, "smoothing", aim.smoothing);
+        safe_get(a, "jitter_x",  aim.jitter_x);
+        safe_get(a, "jitter_y",  aim.jitter_y);
+        safe_get(a, "vis_check", aim.vis_check);
+    }
+
+    if (j.contains("radar")) {
+        auto& r = j["radar"];
+        safe_get(r, "enabled",       radar.enabled);
+        safe_get(r, "range",         radar.range);
+        safe_get(r, "size",          radar.size);
+        safe_get(r, "pos_x",         radar.pos_x);
+        safe_get(r, "pos_y",         radar.pos_y);
+        safe_get(r, "show_players",  radar.show_players);
+        safe_get(r, "show_vehicles", radar.show_vehicles);
+        safe_get_colour(r, "col_player",  radar.col_player);
+        safe_get_colour(r, "col_vehicle", radar.col_vehicle);
+        safe_get_colour(r, "col_self",    radar.col_self);
+    }
+
+    if (j.contains("overlay")) {
+        auto& o = j["overlay"];
+        safe_get(o, "stream_proof", overlay.stream_proof);
+        safe_get(o, "font_scale",   overlay.font_scale);
+        safe_get(o, "show_fps",     overlay.show_fps);
+        safe_get(o, "hotkey_menu",  overlay.hotkey_menu);
+    }
+
+    return true;
+}
+
+// ── Save ─────────────────────────────────────────────────────────────────────
+bool Config::save(const std::string& path) const {
+    json j;
+    j["profile_name"] = profile_name;
+
+    j["esp"] = {
+        {"enabled",          esp.enabled},
+        {"box",              esp.box},
+        {"skeleton",         esp.skeleton},
+        {"name",             esp.name},
+        {"distance",         esp.distance},
+        {"snapline",         esp.snapline},
+        {"visibility_check", esp.visibility_check},
+        {"max_distance",     esp.max_distance},
+        {"col_visible",      json::array({esp.col_visible.r, esp.col_visible.g, esp.col_visible.b, esp.col_visible.a})},
+        {"col_invisible",    json::array({esp.col_invisible.r, esp.col_invisible.g, esp.col_invisible.b, esp.col_invisible.a})},
+        {"col_dead",         json::array({esp.col_dead.r, esp.col_dead.g, esp.col_dead.b, esp.col_dead.a})},
+    };
+
+    j["vehicle_esp"] = {
+        {"enabled",       vehicle_esp.enabled},
+        {"box",           vehicle_esp.box},
+        {"heading_shade", vehicle_esp.heading_shade},
+        {"tracer",        vehicle_esp.tracer},
+        {"speed",         vehicle_esp.speed},
+        {"engine_state",  vehicle_esp.engine_state},
+        {"driver_name",   vehicle_esp.driver_name},
+        {"max_distance",  vehicle_esp.max_distance},
+        {"col_moving",    json::array({vehicle_esp.col_moving.r, vehicle_esp.col_moving.g, vehicle_esp.col_moving.b, vehicle_esp.col_moving.a})},
+        {"col_parked",    json::array({vehicle_esp.col_parked.r, vehicle_esp.col_parked.g, vehicle_esp.col_parked.b, vehicle_esp.col_parked.a})},
+    };
+
+    j["loot_esp"] = {
+        {"enabled",      loot_esp.enabled},
+        {"show_id",      loot_esp.show_id},
+        {"show_dist",    loot_esp.show_dist},
+        {"show_dot",     loot_esp.show_dot},
+        {"max_distance", loot_esp.max_distance},
+        {"max_items",    loot_esp.max_items},
+        {"col_loot",     json::array({loot_esp.col_loot.r, loot_esp.col_loot.g, loot_esp.col_loot.b, loot_esp.col_loot.a})},
+    };
+
+    j["aim"] = {
+        {"enabled",   aim.enabled},
+        {"hold_key",  aim.hold_key},
+        {"fov",       aim.fov},
+        {"smoothing", aim.smoothing},
+        {"jitter_x",  aim.jitter_x},
+        {"jitter_y",  aim.jitter_y},
+        {"vis_check", aim.vis_check},
+    };
+
+    j["radar"] = {
+        {"enabled",       radar.enabled},
+        {"range",         radar.range},
+        {"size",          radar.size},
+        {"pos_x",         radar.pos_x},
+        {"pos_y",         radar.pos_y},
+        {"show_players",  radar.show_players},
+        {"show_vehicles", radar.show_vehicles},
+        {"col_player",    json::array({radar.col_player.r, radar.col_player.g, radar.col_player.b, radar.col_player.a})},
+        {"col_vehicle",   json::array({radar.col_vehicle.r, radar.col_vehicle.g, radar.col_vehicle.b, radar.col_vehicle.a})},
+        {"col_self",      json::array({radar.col_self.r, radar.col_self.g, radar.col_self.b, radar.col_self.a})},
+    };
+
+    j["overlay"] = {
+        {"stream_proof", overlay.stream_proof},
+        {"font_scale",   overlay.font_scale},
+        {"show_fps",     overlay.show_fps},
+        {"hotkey_menu",  overlay.hotkey_menu},
+    };
+
+    std::ofstream f(path);
+    if (!f.is_open()) return false;
+    f << j.dump(4);
+    return true;
+}
+
+Config& Config::get() {
+    static Config inst;
+    return inst;
+}
