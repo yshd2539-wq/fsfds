@@ -345,7 +345,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
             if (attached) break;
             // Show non-blocking wait dialog with Cancel
             int r = MessageBoxW(nullptr,
-                L"Waiting for RobRun.exe...\n\nMake sure the game is running, then click Retry.\nClick Cancel to exit.",
+                L"Waiting for ROB RUN.exe...\n\nMake sure the game is running, then click Retry.\nClick Cancel to exit.",
                 L"Gaster_rr", MB_RETRYCANCEL | MB_ICONINFORMATION);
             if (r == IDCANCEL) return 1;
             // Small sleep before retrying
