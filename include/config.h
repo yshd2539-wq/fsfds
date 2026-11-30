@@ -10,30 +10,65 @@
 struct ColourRGBA { float r=1,g=1,b=1,a=1; };
 
 struct EspConfig {
-    bool enabled       = true;
-    bool box           = true;
-    bool skeleton      = true;
-    bool name          = true;
-    bool distance      = true;
-    bool snapline      = false;
-    bool visibility_check = true; // skip drawing dead or out-of-range
-    float max_distance = 300.f;   // metres [UNCALIBRATED]
-    ColourRGBA col_visible   = {0.f,  1.f,  0.f,  1.f}; // green
-    ColourRGBA col_invisible = {1.f,  0.f,  0.f,  1.f}; // red
-    ColourRGBA col_dead      = {0.5f, 0.5f, 0.5f, 0.6f};
+    bool enabled          = true;
+
+    // Box style
+    bool box              = true;
+    bool box_corner_style = true;  // true = corner-box, false = full rect
+    bool box_fill         = false; // translucent fill inside box
+    float box_thickness   = 1.5f; // outline thickness [px]
+    float corner_len_frac = 0.25f; // corner length as fraction of box side
+
+    // Info overlays
+    bool skeleton         = true;
+    bool name             = true;
+    bool distance         = true;
+    bool snapline         = false;
+    bool health_bar       = true;  // vertical bar left of box (stub — needs health field)
+    bool armor_bar        = true;  // vertical bar right of box
+    bool in_vehicle_icon  = true;  // [V] tag when player is inside a vehicle
+    bool show_dead        = true;  // draw dead players (greyed out)
+    bool aim_fov_circle   = true;  // draw aimbot FOV circle on screen
+
+    // Filter
+    bool  visibility_check = true; // skip players beyond max_distance
+    float max_distance     = 300.f; // metres [UNCALIBRATED]
+
+    // Colors
+    ColourRGBA col_visible   = {0.00f, 1.00f, 0.40f, 1.f}; // green
+    ColourRGBA col_invisible = {1.00f, 0.30f, 0.10f, 1.f}; // red-orange
+    ColourRGBA col_dead      = {0.45f, 0.45f, 0.45f, 0.6f};
+    ColourRGBA col_in_vehicle= {0.90f, 0.80f, 0.10f, 1.f}; // yellow
+    ColourRGBA col_skeleton  = {1.00f, 1.00f, 1.00f, 0.6f};
+    ColourRGBA col_snapline  = {1.00f, 1.00f, 1.00f, 0.4f};
+    ColourRGBA col_fov_circle= {1.00f, 1.00f, 1.00f, 0.3f};
 };
 
 struct VehicleEspConfig {
-    bool enabled       = true;
-    bool box           = true;
-    bool heading_shade = true;
-    bool tracer        = false;
-    bool speed         = true;
-    bool engine_state  = true;
-    bool driver_name   = true;
-    float max_distance = 400.f; // metres [UNCALIBRATED]
-    ColourRGBA col_moving = {1.f, 0.8f, 0.f, 1.f}; // yellow
-    ColourRGBA col_parked = {0.6f,0.6f,1.f, 0.8f}; // light blue
+    bool enabled          = true;
+
+    // Box
+    bool box              = true;
+    bool box_corner_style = true;   // corner-box style (matches player ESP look)
+    float box_thickness   = 1.5f;
+    float corner_len_frac = 0.20f;
+
+    // Info overlays
+    bool heading_arrow    = true;   // arrow in yaw direction (replaces old heading_shade line)
+    bool tracer           = false;  // snapline from screen bottom to vehicle center
+    bool speed            = true;   // speed label
+    bool engine_state     = true;   // [ON]/[OFF] engine state
+    bool driver_name      = true;   // driver entity_id or placeholder
+    bool damage_bar       = false;  // damage bar (stub — needs damage field)
+    bool plate            = false;  // license plate stub (not in dump yet)
+    bool show_distance    = true;
+
+    float max_distance    = 400.f; // metres [UNCALIBRATED]
+
+    // Colors
+    ColourRGBA col_moving = {1.00f, 0.80f, 0.00f, 1.f}; // yellow
+    ColourRGBA col_parked = {0.55f, 0.65f, 1.00f, 0.9f}; // blue
+    ColourRGBA col_arrow  = {1.00f, 0.60f, 0.00f, 1.f};
 };
 
 // ── Loot ESP config ───────────────────────────────────────────────────────────

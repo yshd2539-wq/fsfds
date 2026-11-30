@@ -161,24 +161,53 @@ static void draw_menu() {
         toggle_btn(cfg.esp.enabled ? "ESP  [ON]" : "ESP  [OFF]", cfg.esp.enabled);
         ImGui::Spacing();
         ImGui::BeginDisabled(!cfg.esp.enabled);
+
+        // Box style
+        ImGui::Text("Box");
         ImGui::Columns(2, "espcols", false);
-        ImGui::Checkbox("Box",          &cfg.esp.box);
-        ImGui::Checkbox("Skeleton",     &cfg.esp.skeleton);
-        ImGui::Checkbox("Name",         &cfg.esp.name);
+        ImGui::Checkbox("Box##e",           &cfg.esp.box);
+        ImGui::Checkbox("Corner style##e",  &cfg.esp.box_corner_style);
+        ImGui::Checkbox("Fill##e",          &cfg.esp.box_fill);
         ImGui::NextColumn();
-        ImGui::Checkbox("Distance",     &cfg.esp.distance);
-        ImGui::Checkbox("Snapline",     &cfg.esp.snapline);
-        ImGui::Checkbox("Vis filter",   &cfg.esp.visibility_check);
+        ImGui::Checkbox("Skeleton##e",      &cfg.esp.skeleton);
+        ImGui::Checkbox("Health bar##e",    &cfg.esp.health_bar);
+        ImGui::Checkbox("Armor bar##e",     &cfg.esp.armor_bar);
         ImGui::Columns(1);
+        ImGui::SliderFloat("Thickness##e",    &cfg.esp.box_thickness,   0.5f, 4.f,   "%.1f");
+        ImGui::SliderFloat("Corner len##e",   &cfg.esp.corner_len_frac, 0.1f, 0.5f,  "%.2f");
+
         ImGui::Spacing();
-        ImGui::SliderFloat("Max dist (m)", &cfg.esp.max_distance, 50.f, 800.f, "%.0f m");
+        ImGui::Text("Labels");
+        ImGui::Columns(2, "espcols2", false);
+        ImGui::Checkbox("Name (ID)##e",     &cfg.esp.name);
+        ImGui::Checkbox("Distance##e",      &cfg.esp.distance);
+        ImGui::NextColumn();
+        ImGui::Checkbox("Snapline##e",      &cfg.esp.snapline);
+        ImGui::Checkbox("In-vehicle [V]##e",&cfg.esp.in_vehicle_icon);
+        ImGui::Columns(1);
+
+        ImGui::Spacing();
+        ImGui::Text("Filters");
+        ImGui::Columns(2, "espcols3", false);
+        ImGui::Checkbox("Show dead##e",     &cfg.esp.show_dead);
+        ImGui::Checkbox("FOV circle##e",    &cfg.esp.aim_fov_circle);
+        ImGui::NextColumn();
+        ImGui::Checkbox("Dist filter##e",   &cfg.esp.visibility_check);
+        ImGui::Columns(1);
+        ImGui::SliderFloat("Max dist (m)##e", &cfg.esp.max_distance, 50.f, 800.f, "%.0f m");
+
         ImGui::Spacing();
         ImGui::Text("Colors");
-        ImGui::ColorEdit4("Visible##ec",   &cfg.esp.col_visible.r,   ImGuiColorEditFlags_NoInputs);
+        ImGui::ColorEdit4("Visible##ec",    &cfg.esp.col_visible.r,   ImGuiColorEditFlags_NoInputs);
         ImGui::SameLine();
-        ImGui::ColorEdit4("Invis##ec",     &cfg.esp.col_invisible.r, ImGuiColorEditFlags_NoInputs);
+        ImGui::ColorEdit4("Dead##ec",       &cfg.esp.col_dead.r,      ImGuiColorEditFlags_NoInputs);
         ImGui::SameLine();
-        ImGui::ColorEdit4("Dead##ec",      &cfg.esp.col_dead.r,      ImGuiColorEditFlags_NoInputs);
+        ImGui::ColorEdit4("Vehicle##ec",    &cfg.esp.col_in_vehicle.r,ImGuiColorEditFlags_NoInputs);
+        ImGui::ColorEdit4("Skeleton##ec",   &cfg.esp.col_skeleton.r,  ImGuiColorEditFlags_NoInputs);
+        ImGui::SameLine();
+        ImGui::ColorEdit4("Snapline##ec",   &cfg.esp.col_snapline.r,  ImGuiColorEditFlags_NoInputs);
+        ImGui::SameLine();
+        ImGui::ColorEdit4("FOV##ec",        &cfg.esp.col_fov_circle.r,ImGuiColorEditFlags_NoInputs);
         ImGui::EndDisabled();
     }
 
@@ -188,22 +217,37 @@ static void draw_menu() {
                    cfg.vehicle_esp.enabled);
         ImGui::Spacing();
         ImGui::BeginDisabled(!cfg.vehicle_esp.enabled);
+
+        ImGui::Text("Box");
         ImGui::Columns(2, "vcols", false);
-        ImGui::Checkbox("Box##v",         &cfg.vehicle_esp.box);
-        ImGui::Checkbox("Heading",        &cfg.vehicle_esp.heading_shade);
-        ImGui::Checkbox("Tracer##v",      &cfg.vehicle_esp.tracer);
+        ImGui::Checkbox("Box##v",          &cfg.vehicle_esp.box);
+        ImGui::Checkbox("Corner style##v", &cfg.vehicle_esp.box_corner_style);
         ImGui::NextColumn();
-        ImGui::Checkbox("Speed",          &cfg.vehicle_esp.speed);
-        ImGui::Checkbox("Engine state",   &cfg.vehicle_esp.engine_state);
-        ImGui::Checkbox("Driver name",    &cfg.vehicle_esp.driver_name);
+        ImGui::Checkbox("Heading arrow##v",&cfg.vehicle_esp.heading_arrow);
+        ImGui::Checkbox("Tracer##v",       &cfg.vehicle_esp.tracer);
         ImGui::Columns(1);
+        ImGui::SliderFloat("Thickness##v",    &cfg.vehicle_esp.box_thickness,   0.5f, 4.f,  "%.1f");
+        ImGui::SliderFloat("Corner len##v",   &cfg.vehicle_esp.corner_len_frac, 0.1f, 0.5f, "%.2f");
+
+        ImGui::Spacing();
+        ImGui::Text("Labels");
+        ImGui::Columns(2, "vcols2", false);
+        ImGui::Checkbox("Speed##v",        &cfg.vehicle_esp.speed);
+        ImGui::Checkbox("Engine##v",       &cfg.vehicle_esp.engine_state);
+        ImGui::NextColumn();
+        ImGui::Checkbox("Driver##v",       &cfg.vehicle_esp.driver_name);
+        ImGui::Checkbox("Distance##v",     &cfg.vehicle_esp.show_distance);
+        ImGui::Columns(1);
+
         ImGui::Spacing();
         ImGui::SliderFloat("Max dist (m)##v", &cfg.vehicle_esp.max_distance, 50.f, 800.f, "%.0f m");
         ImGui::Spacing();
         ImGui::Text("Colors");
-        ImGui::ColorEdit4("Moving##vc", &cfg.vehicle_esp.col_moving.r, ImGuiColorEditFlags_NoInputs);
+        ImGui::ColorEdit4("Moving##vc",  &cfg.vehicle_esp.col_moving.r, ImGuiColorEditFlags_NoInputs);
         ImGui::SameLine();
-        ImGui::ColorEdit4("Parked##vc", &cfg.vehicle_esp.col_parked.r, ImGuiColorEditFlags_NoInputs);
+        ImGui::ColorEdit4("Parked##vc",  &cfg.vehicle_esp.col_parked.r, ImGuiColorEditFlags_NoInputs);
+        ImGui::SameLine();
+        ImGui::ColorEdit4("Arrow##vc",   &cfg.vehicle_esp.col_arrow.r,  ImGuiColorEditFlags_NoInputs);
         ImGui::EndDisabled();
     }
 
