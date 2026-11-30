@@ -216,13 +216,21 @@ static void draw_menu() {
         ImGui::Spacing();
         ImGui::SliderFloat("FOV (deg)##a",  &cfg.aim.fov,       1.f, 30.f,  "%.1f");
         ImGui::SliderFloat("Smoothing##a",  &cfg.aim.smoothing, 1.f, 50.f,  "%.1f");
-        ImGui::SliderFloat("Jitter X##a",   &cfg.aim.jitter_x,  0.f, 2.f,   "%.2f");
-        ImGui::SliderFloat("Jitter Y##a",   &cfg.aim.jitter_y,  0.f, 2.f,   "%.2f");
+        ImGui::Spacing();
+        ImGui::Text("Humanization jitter:");
+        ImGui::SliderFloat("Jitter X##a",   &cfg.aim.jitter_x,  0.f, 3.f,   "%.2f");
+        ImGui::SliderFloat("Jitter Y##a",   &cfg.aim.jitter_y,  0.f, 3.f,   "%.2f");
         ImGui::Spacing();
         ImGui::Checkbox("Visibility check##a", &cfg.aim.vis_check);
         ImGui::Spacing();
-        ImGui::TextDisabled("All aim values [UNCALIBRATED]");
-        ImGui::TextDisabled("Tune to server tolerance before shipping.");
+        ImGui::TextDisabled("Hold key: MB4 (side button, VK_XBUTTON1)");
+        ImGui::TextDisabled("Bone: head (far) / chest (close) / auto-blend");
+        ImGui::TextDisabled("Smoothing: frame-rate-independent lerp");
+        ImGui::TextDisabled("Accumulator: sub-pixel carry between frames");
+        ImGui::TextDisabled("3-layer humanization: breath+noise+overshoot");
+        ImGui::Spacing();
+        ImGui::TextDisabled("[UNCALIBRATED] all aim values");
+        ImGui::TextDisabled("Tune MAX_MOVE_PX vs server rubber-band first.");
         ImGui::EndDisabled();
     }
 
@@ -544,7 +552,16 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
         // regardless of in_battle flag — covers freeroam/lobby too.
         bool can_draw = version_ok && local.is_valid && cam.is_valid;
         if (can_draw) {
-            Matrix4x4 vp = view_matrix_from_quat(cam.position, cam.rotation);
+            // Build proper View-Projection matrix:
+            //   view = view_matrix_from_quat  (rotation + translation)
+            //   proj = perspective (FOV [UNCALIBRATED], aspect, near, far)
+            //   VP   = proj * view  (column-major: proj applied after view)
+            int sw_vp = Overlay::get().width();
+            int sh_vp = Overlay::get().height();
+            float aspect = (sh_vp > 0) ? (float)sw_vp / (float)sh_vp : 16.f/9.f;
+            Matrix4x4 view_m = view_matrix_from_quat(cam.position, cam.rotation);
+            Matrix4x4 proj_m = build_proj_matrix(60.f, aspect, 0.3f, 2000.f); // [UNCALIBRATED] FOV=60
+            Matrix4x4 vp     = matrix_mul(proj_m, view_m);
             esp_draw_players(players, local, cam, vp);
             esp_draw_vehicles(vehicles, local, vp);
             if (bs.in_battle)

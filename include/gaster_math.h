@@ -77,6 +77,33 @@ struct Matrix4x4 {
     }
 };
 
+// Perspective projection matrix (Unity left-handed, reversed-Z optional but we use standard)
+// fov_y_deg: vertical FOV in degrees, aspect: w/h, near/far in world units.
+// Produces a clip-space matrix where +Z = forward (into screen).
+// [UNCALIBRATED] fov_y_deg: match game's actual vertical FOV.
+inline Matrix4x4 build_proj_matrix(float fov_y_deg, float aspect, float near_z, float far_z) {
+    float f   = 1.f / std::tanf(fov_y_deg * (3.14159265f / 180.f) * 0.5f);
+    float nf  = near_z / (near_z - far_z);
+    Matrix4x4 p{};
+    p.m[0][0] = f / aspect;
+    p.m[1][1] = f;
+    p.m[2][2] = (far_z + near_z) / (near_z - far_z);   // standard (not reversed-Z)
+    p.m[2][3] = -1.f;                                    // perspective divide
+    p.m[3][2] = 2.f * far_z * near_z / (near_z - far_z);
+    p.m[3][3] = 0.f;
+    return p;
+}
+
+// View * Projection combined (column-major multiply: result = proj * view)
+inline Matrix4x4 matrix_mul(const Matrix4x4& a, const Matrix4x4& b) {
+    Matrix4x4 out{};
+    for (int col = 0; col < 4; ++col)
+        for (int row = 0; row < 4; ++row)
+            for (int k = 0; k < 4; ++k)
+                out.m[col][row] += a.m[k][row] * b.m[col][k];
+    return out;
+}
+
 // Quaternion → view matrix for Unity camera
 inline Matrix4x4 view_matrix_from_quat(const Vec3& pos, const Quat& rot) {
     float x2 = rot.x*2, y2 = rot.y*2, z2 = rot.z*2;
