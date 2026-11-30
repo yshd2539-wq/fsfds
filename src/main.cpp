@@ -333,9 +333,9 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     // Memory::init uses _wcsicmp so the check is case-insensitive.
     {
         static const wchar_t* CANDIDATES[] = {
+            L"ROB RUN.exe",
             L"RobRun.exe",
             L"robrun.exe",
-            L"RobRun-Win64-Shipping.exe",
         };
         bool attached = false;
         while (!attached) {
@@ -365,7 +365,9 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     Config::get().load("config/default.json"); // silent fail if not found — uses defaults
 
     // ── Find game window ──────────────────────────────────────────────────────
-    HWND game_hwnd = FindWindowW(nullptr, L"RobRun"); // class name varies; try title first
+    // ROB RUN uses a space in its exe name; window title may vary — try known titles then Unity class
+    HWND game_hwnd = FindWindowW(nullptr, L"ROB RUN");
+    if (!game_hwnd) game_hwnd = FindWindowW(nullptr, L"RobRun");
     if (!game_hwnd) game_hwnd = FindWindowW(L"UnityWndClass", nullptr);
     // If still null, overlay creates in fullscreen position from primary monitor
 
