@@ -328,10 +328,29 @@ static void draw_menu() {
 // ── Main ──────────────────────────────────────────────────────────────────────
 int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     // ── Init memory / attach ──────────────────────────────────────────────────
-    if (!Memory::get().init(L"RobRun.exe")) {
-        MessageBoxW(nullptr, L"RobRun.exe not found or could not open process.\n"
-                             L"Start the game first.", L"Gaster_rr", MB_ICONERROR);
-        return 1;
+    // Retry every 2 s until the process is found or the user cancels.
+    // ROB RUN may appear as "RobRun.exe" or "robrun.exe" depending on build;
+    // Memory::init uses _wcsicmp so the check is case-insensitive.
+    {
+        static const wchar_t* CANDIDATES[] = {
+            L"RobRun.exe",
+            L"robrun.exe",
+            L"RobRun-Win64-Shipping.exe",
+        };
+        bool attached = false;
+        while (!attached) {
+            for (auto* name : CANDIDATES) {
+                if (Memory::get().init(name)) { attached = true; break; }
+            }
+            if (attached) break;
+            // Show non-blocking wait dialog with Cancel
+            int r = MessageBoxW(nullptr,
+                L"Waiting for RobRun.exe...\n\nMake sure the game is running, then click Retry.\nClick Cancel to exit.",
+                L"Gaster_rr", MB_RETRYCANCEL | MB_ICONINFORMATION);
+            if (r == IDCANCEL) return 1;
+            // Small sleep before retrying
+            Sleep(2000);
+        }
     }
 
     // ── Catalog version check ─────────────────────────────────────────────────
