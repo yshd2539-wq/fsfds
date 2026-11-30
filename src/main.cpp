@@ -1,3 +1,4 @@
+#include "console_hud.h"   // must be first — allocates console before anything
 #include "memory.h"
 #include "resolver.h"
 #include "gom.h"
@@ -28,10 +29,6 @@ void radar_draw(const std::vector<PlayerData>&, const std::vector<VehicleData>&,
 void aim_update(const std::vector<PlayerData>&, const PlayerData&, const CameraData&);
 void aim_release_held();
 
-// ── Version gate ──────────────────────────────────────────────────────────────
-// If the catalog version doesn't match, we enter degraded (read-only) mode:
-// all features disabled, loud banner in overlay, no offsets used.
-
 // ── Style setup ───────────────────────────────────────────────────────────────
 static void apply_dark_style() {
     ImGuiStyle& s = ImGui::GetStyle();
@@ -48,16 +45,13 @@ static void apply_dark_style() {
     s.IndentSpacing     = 16.f;
 
     ImVec4* c = s.Colors;
-    // Base blacks / very dark greys
     c[ImGuiCol_WindowBg]         = {0.07f, 0.07f, 0.07f, 0.97f};
     c[ImGuiCol_ChildBg]          = {0.09f, 0.09f, 0.09f, 1.00f};
     c[ImGuiCol_PopupBg]          = {0.08f, 0.08f, 0.08f, 0.97f};
     c[ImGuiCol_Border]           = {0.18f, 0.18f, 0.18f, 1.00f};
-    // Header / title
     c[ImGuiCol_TitleBg]          = {0.05f, 0.05f, 0.05f, 1.00f};
     c[ImGuiCol_TitleBgActive]    = {0.08f, 0.08f, 0.08f, 1.00f};
     c[ImGuiCol_TitleBgCollapsed] = {0.05f, 0.05f, 0.05f, 1.00f};
-    // Accent: subtle cyan
     c[ImGuiCol_CheckMark]        = {0.20f, 0.85f, 0.80f, 1.00f};
     c[ImGuiCol_SliderGrab]       = {0.20f, 0.75f, 0.70f, 1.00f};
     c[ImGuiCol_SliderGrabActive] = {0.25f, 0.90f, 0.85f, 1.00f};
@@ -99,14 +93,12 @@ static void draw_status_bar(const BattleState& bs, const PlayerData& local, int 
     auto* dl = ImGui::GetBackgroundDrawList();
     auto& cfg = Config::get();
 
-    // Bottom bar: 24px tall
     float bar_y = ImGui::GetIO().DisplaySize.y - 26.f;
     dl->AddRectFilled({0.f, bar_y}, {(float)sw, bar_y + 26.f},
                       IM_COL32(10, 10, 10, 210));
     dl->AddLine({0.f, bar_y}, {(float)sw, bar_y}, IM_COL32(40, 40, 40, 255), 1.f);
 
-    char buf[256];
-    // Left: status
+    // Left: battle state
     const char* state = bs.in_battle ? "IN BATTLE" : "LOBBY";
     ImU32 state_col = bs.in_battle ? IM_COL32(50,220,180,255) : IM_COL32(140,140,140,255);
     dl->AddText({8.f, bar_y + 5.f}, state_col, state);
@@ -124,12 +116,14 @@ static void draw_status_bar(const BattleState& bs, const PlayerData& local, int 
     feat("AIM",    cfg.aim.enabled);
     feat("RADAR",  cfg.radar.enabled);
 
-    // Right: pos + fps
-    snprintf(buf, sizeof(buf), "%.0f FPS  |  INSERT = menu",
-             ImGui::GetIO().Framerate);
+    // Right: fps + hint
+    char buf[128];
+    snprintf(buf, sizeof(buf), "%.0f FPS  |  INSERT = menu", ImGui::GetIO().Framerate);
     ImVec2 ts = ImGui::CalcTextSize(buf);
     dl->AddText({(float)sw - ts.x - 8.f, bar_y + 5.f},
                 IM_COL32(100,100,100,255), buf);
+
+    (void)local; // reserved for future local-player info in status bar
 }
 
 // ── Main menu ─────────────────────────────────────────────────────────────────
@@ -151,7 +145,6 @@ static void draw_menu() {
         ImGui::End(); return;
     }
 
-    // Tab bar
     if (ImGui::BeginTabBar("tabs")) {
         if (ImGui::BeginTabItem("ESP"))     { g_tab = 0; ImGui::EndTabItem(); }
         if (ImGui::BeginTabItem("VEHICLE")) { g_tab = 1; ImGui::EndTabItem(); }
@@ -161,7 +154,6 @@ static void draw_menu() {
         if (ImGui::BeginTabItem("MISC"))    { g_tab = 4; ImGui::EndTabItem(); }
         ImGui::EndTabBar();
     }
-
     ImGui::Spacing();
 
     // ── ESP tab ───────────────────────────────────────────────────────────────
@@ -169,7 +161,6 @@ static void draw_menu() {
         toggle_btn(cfg.esp.enabled ? "ESP  [ON]" : "ESP  [OFF]", cfg.esp.enabled);
         ImGui::Spacing();
         ImGui::BeginDisabled(!cfg.esp.enabled);
-
         ImGui::Columns(2, "espcols", false);
         ImGui::Checkbox("Box",          &cfg.esp.box);
         ImGui::Checkbox("Skeleton",     &cfg.esp.skeleton);
@@ -179,7 +170,6 @@ static void draw_menu() {
         ImGui::Checkbox("Snapline",     &cfg.esp.snapline);
         ImGui::Checkbox("Vis filter",   &cfg.esp.visibility_check);
         ImGui::Columns(1);
-
         ImGui::Spacing();
         ImGui::SliderFloat("Max dist (m)", &cfg.esp.max_distance, 50.f, 800.f, "%.0f m");
         ImGui::Spacing();
@@ -189,7 +179,6 @@ static void draw_menu() {
         ImGui::ColorEdit4("Invis##ec",     &cfg.esp.col_invisible.r, ImGuiColorEditFlags_NoInputs);
         ImGui::SameLine();
         ImGui::ColorEdit4("Dead##ec",      &cfg.esp.col_dead.r,      ImGuiColorEditFlags_NoInputs);
-
         ImGui::EndDisabled();
     }
 
@@ -199,7 +188,6 @@ static void draw_menu() {
                    cfg.vehicle_esp.enabled);
         ImGui::Spacing();
         ImGui::BeginDisabled(!cfg.vehicle_esp.enabled);
-
         ImGui::Columns(2, "vcols", false);
         ImGui::Checkbox("Box##v",         &cfg.vehicle_esp.box);
         ImGui::Checkbox("Heading",        &cfg.vehicle_esp.heading_shade);
@@ -209,7 +197,6 @@ static void draw_menu() {
         ImGui::Checkbox("Engine state",   &cfg.vehicle_esp.engine_state);
         ImGui::Checkbox("Driver name",    &cfg.vehicle_esp.driver_name);
         ImGui::Columns(1);
-
         ImGui::Spacing();
         ImGui::SliderFloat("Max dist (m)##v", &cfg.vehicle_esp.max_distance, 50.f, 800.f, "%.0f m");
         ImGui::Spacing();
@@ -217,7 +204,6 @@ static void draw_menu() {
         ImGui::ColorEdit4("Moving##vc", &cfg.vehicle_esp.col_moving.r, ImGuiColorEditFlags_NoInputs);
         ImGui::SameLine();
         ImGui::ColorEdit4("Parked##vc", &cfg.vehicle_esp.col_parked.r, ImGuiColorEditFlags_NoInputs);
-
         ImGui::EndDisabled();
     }
 
@@ -226,7 +212,6 @@ static void draw_menu() {
         toggle_btn(cfg.aim.enabled ? "AIMBOT  [ON]" : "AIMBOT  [OFF]", cfg.aim.enabled);
         ImGui::Spacing();
         ImGui::BeginDisabled(!cfg.aim.enabled);
-
         ImGui::Text("Hold key: MB4 (side button)");
         ImGui::Spacing();
         ImGui::SliderFloat("FOV (deg)##a",  &cfg.aim.fov,       1.f, 30.f,  "%.1f");
@@ -238,7 +223,6 @@ static void draw_menu() {
         ImGui::Spacing();
         ImGui::TextDisabled("All aim values [UNCALIBRATED]");
         ImGui::TextDisabled("Tune to server tolerance before shipping.");
-
         ImGui::EndDisabled();
     }
 
@@ -247,7 +231,6 @@ static void draw_menu() {
         toggle_btn(cfg.radar.enabled ? "RADAR  [ON]" : "RADAR  [OFF]", cfg.radar.enabled);
         ImGui::Spacing();
         ImGui::BeginDisabled(!cfg.radar.enabled);
-
         ImGui::SliderFloat("Range (m)##r",    &cfg.radar.range, 50.f,  500.f, "%.0f m");
         ImGui::SliderFloat("Size (px)##r",    &cfg.radar.size,  100.f, 400.f, "%.0f px");
         ImGui::SliderFloat("Pos X##r",        &cfg.radar.pos_x, 0.f,   600.f, "%.0f");
@@ -263,7 +246,6 @@ static void draw_menu() {
         ImGui::ColorEdit4("Vehicle##rc", &cfg.radar.col_vehicle.r, ImGuiColorEditFlags_NoInputs);
         ImGui::SameLine();
         ImGui::ColorEdit4("Self##rc",    &cfg.radar.col_self.r,    ImGuiColorEditFlags_NoInputs);
-
         ImGui::EndDisabled();
     }
 
@@ -273,14 +255,12 @@ static void draw_menu() {
         toggle_btn(lc.enabled ? "LOOT ESP  [ON]" : "LOOT ESP  [OFF]", lc.enabled);
         ImGui::Spacing();
         ImGui::BeginDisabled(!lc.enabled);
-
         ImGui::Columns(2, "lcols", false);
         ImGui::Checkbox("Show distance##l", &lc.show_dist);
         ImGui::Checkbox("Show dot##l",      &lc.show_dot);
         ImGui::NextColumn();
         ImGui::Checkbox("Show ID##l",       &lc.show_id);
         ImGui::Columns(1);
-
         ImGui::Spacing();
         ImGui::SliderFloat("Max dist (m)##l", &lc.max_distance, 20.f, 400.f, "%.0f m");
         ImGui::SliderInt("Max items##l",       &lc.max_items,    8,   128);
@@ -291,7 +271,6 @@ static void draw_menu() {
         ImGui::TextDisabled("Reads WorldEntitiesModel._loots (0x38)");
         ImGui::TextDisabled("LootModel.Transform=0x20 -> IPrimitiveData<float>");
         ImGui::TextDisabled("[UNCALIBRATED] max_distance -- tune in-game");
-
         ImGui::EndDisabled();
     }
 
@@ -299,24 +278,20 @@ static void draw_menu() {
     if (g_tab == 4) {
         ImGui::Text("Overlay");
         ImGui::Spacing();
-
         bool sp = cfg.overlay.stream_proof;
         if (ImGui::Checkbox("Stream-proof (no capture)", &sp)) {
             cfg.overlay.stream_proof = sp;
             Overlay::get().set_stream_proof(sp);
         }
         ImGui::Checkbox("Show FPS", &cfg.overlay.show_fps);
-
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
-
         if (ImGui::Button("Save profile", {150.f, 28.f}))
             cfg.save("config/default.json");
         ImGui::SameLine();
         if (ImGui::Button("Reload", {150.f, 28.f}))
             cfg.load("config/default.json");
-
         ImGui::Spacing();
         ImGui::TextDisabled("Catalog: 2026.11.23.11.50.55");
         ImGui::TextDisabled("END key = quit");
@@ -327,58 +302,116 @@ static void draw_menu() {
 
 // ── Main ──────────────────────────────────────────────────────────────────────
 int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
-    // ── Init memory / attach ──────────────────────────────────────────────────
-    // Retry every 2 s until the process is found or the user cancels.
-    // ROB RUN may appear as "RobRun.exe" or "robrun.exe" depending on build;
-    // Memory::init uses _wcsicmp so the check is case-insensitive.
+
+    // ── Console HUD: very first thing — gives visible feedback for every step ─
+    ConsoleHud::init();
+    ConsoleHud::log_info("Gaster_rr starting up...");
+    ConsoleHud::separator();
+
+    // ── Attach loop ───────────────────────────────────────────────────────────
+    // Try multiple process name variants (case-insensitive inside Memory::init).
+    // No MessageBox — console logs everything. Press ENTER to retry.
+    static const wchar_t* CANDIDATES[] = {
+        L"ROB RUN.exe",
+        L"RobRun.exe",
+        L"robrun.exe",
+    };
+
     {
-        static const wchar_t* CANDIDATES[] = {
-            L"ROB RUN.exe",
-            L"RobRun.exe",
-            L"robrun.exe",
-        };
         bool attached = false;
         while (!attached) {
+            ConsoleHud::log("Scanning for ROB RUN process...", ConsoleHud::COL_YELLOW);
             for (auto* name : CANDIDATES) {
-                if (Memory::get().init(name)) { attached = true; break; }
+                char cand_buf[128];
+                size_t converted = 0;
+                wcstombs_s(&converted, cand_buf, sizeof(cand_buf), name, _TRUNCATE);
+                char try_buf[160];
+                snprintf(try_buf, sizeof(try_buf), "  Trying: %s", cand_buf);
+                ConsoleHud::log(try_buf, ConsoleHud::COL_GRAY);
+
+                if (Memory::get().init(name)) {
+                    char ok_buf[256];
+                    snprintf(ok_buf, sizeof(ok_buf),
+                             "Attached to %s  |  GameAssembly.dll base=0x%016llX  size=0x%llX",
+                             cand_buf,
+                             (unsigned long long)Memory::get().base(),
+                             (unsigned long long)Memory::get().module_size());
+                    ConsoleHud::log_ok(ok_buf);
+                    attached = true;
+                    break;
+                }
             }
-            if (attached) break;
-            // Show non-blocking wait dialog with Cancel
-            int r = MessageBoxW(nullptr,
-                L"Waiting for ROB RUN.exe...\n\nMake sure the game is running, then click Retry.\nClick Cancel to exit.",
-                L"Gaster_rr", MB_RETRYCANCEL | MB_ICONINFORMATION);
-            if (r == IDCANCEL) return 1;
-            // Small sleep before retrying
-            Sleep(2000);
+
+            if (!attached) {
+                ConsoleHud::log_warn("Process not found. Launch ROB RUN, then press ENTER to retry (or close this window to exit).");
+                // Block on ENTER — no popup, no busy-wait, no Sleep
+                // ReadConsole on stdin; FreeConsole users who close the window exit naturally
+                HANDLE hin = GetStdHandle(STD_INPUT_HANDLE);
+                DWORD mode = 0;
+                GetConsoleMode(hin, &mode);
+                SetConsoleMode(hin, mode | ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT);
+                char dummy[4];
+                DWORD read = 0;
+                ReadFile(hin, dummy, sizeof(dummy), &read, nullptr);
+            }
         }
     }
 
+    ConsoleHud::separator();
+
     // ── Catalog version check ─────────────────────────────────────────────────
-    // We read the catalog version from memory at runtime if possible, or
-    // rely on the hardcoded expected value. Any mismatch = degraded mode.
+    ConsoleHud::log("Checking catalog version...", ConsoleHud::COL_YELLOW);
     bool version_ok = Resolver::get().init(CATALOG_VERSION_EXPECTED);
-    if (!version_ok) {
-        // Don't exit — enter degraded mode (read-only banner, no feature code runs)
+    if (version_ok) {
+        char ver_buf[128];
+        snprintf(ver_buf, sizeof(ver_buf), "Catalog OK: %s", CATALOG_VERSION_EXPECTED);
+        ConsoleHud::log_ok(ver_buf);
+    } else {
+        char ver_buf[256];
+        snprintf(ver_buf, sizeof(ver_buf),
+                 "Catalog MISMATCH (expected %s) -- entering degraded mode, features disabled",
+                 CATALOG_VERSION_EXPECTED);
+        ConsoleHud::log_warn(ver_buf);
     }
 
     // ── Load config ───────────────────────────────────────────────────────────
-    Config::get().load("config/default.json"); // silent fail if not found — uses defaults
+    ConsoleHud::log("Loading config...", ConsoleHud::COL_YELLOW);
+    Config::get().load("config/default.json");
+    ConsoleHud::log_ok("Config loaded (defaults used if file missing)");
 
     // ── Find game window ──────────────────────────────────────────────────────
-    // ROB RUN uses a space in its exe name; window title may vary — try known titles then Unity class
+    ConsoleHud::log("Searching for game window...", ConsoleHud::COL_YELLOW);
     HWND game_hwnd = FindWindowW(nullptr, L"ROB RUN");
     if (!game_hwnd) game_hwnd = FindWindowW(nullptr, L"RobRun");
     if (!game_hwnd) game_hwnd = FindWindowW(L"UnityWndClass", nullptr);
-    // If still null, overlay creates in fullscreen position from primary monitor
+
+    if (game_hwnd) {
+        char hwnd_buf[64];
+        snprintf(hwnd_buf, sizeof(hwnd_buf), "Game window found: HWND=0x%p", (void*)game_hwnd);
+        ConsoleHud::log_ok(hwnd_buf);
+    } else {
+        ConsoleHud::log_warn("Game window not found -- overlay will cover primary monitor. ESP still works.");
+    }
 
     // ── Init overlay ──────────────────────────────────────────────────────────
+    ConsoleHud::log("Initialising D3D11 overlay...", ConsoleHud::COL_YELLOW);
     if (!Overlay::get().init(game_hwnd)) {
-        MessageBoxW(nullptr, L"Failed to create overlay (D3D11 init error).",
-                    L"Gaster_rr", MB_ICONERROR);
+        ConsoleHud::log_err("FATAL: D3D11 overlay init failed. Check GPU driver. Exiting.");
+        ConsoleHud::log_warn("Press ENTER to exit.");
+        HANDLE hin = GetStdHandle(STD_INPUT_HANDLE);
+        char dummy[4]; DWORD r = 0;
+        ReadFile(hin, dummy, sizeof(dummy), &r, nullptr);
         return 1;
     }
-    apply_dark_style(); // after ImGui context is created inside Overlay::init
+    ConsoleHud::log_ok("Overlay ready (DWM alpha compositing, click-through)");
+
+    apply_dark_style();
     Overlay::get().set_stream_proof(Config::get().overlay.stream_proof);
+
+    ConsoleHud::separator();
+    ConsoleHud::log_info("Running. INSERT = toggle menu | END = exit");
+    ConsoleHud::log_info("Waiting for battle to start...");
+    ConsoleHud::separator();
 
     // ── Main loop ─────────────────────────────────────────────────────────────
     BattleState    bs{};
@@ -388,8 +421,9 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     std::vector<VehicleData> vehicles;
     std::vector<LootData>    loots;
 
-    static ULONGLONG last_gom_tick = 0;
+    static ULONGLONG last_gom_tick    = 0;
     static ULONGLONG last_entity_tick = 0;
+    static ULONGLONG last_log_tick    = 0;    // throttle console spam
 
     while (true) {
         // ── Menu toggle ───────────────────────────────────────────────────────
@@ -397,33 +431,41 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
         bool insert_now = (GetAsyncKeyState(Config::get().overlay.hotkey_menu) & 0x8000) != 0;
         if (insert_now && !insert_prev) {
             g_show_menu = !g_show_menu;
-            // Toggle click-through: when menu is open, allow clicks on overlay
-            LONG ex = GetWindowLongW(/* overlay hwnd */ FindWindowW(L"GasterOverlay_v1", nullptr),
-                                      GWL_EXSTYLE);
-            if (g_show_menu)
-                SetWindowLongW(FindWindowW(L"GasterOverlay_v1", nullptr), GWL_EXSTYLE,
-                               ex & ~WS_EX_TRANSPARENT);
-            else
-                SetWindowLongW(FindWindowW(L"GasterOverlay_v1", nullptr), GWL_EXSTYLE,
-                               ex | WS_EX_TRANSPARENT);
+            // Toggle click-through: when menu is open, allow mouse clicks
+            HWND ov = Overlay::get().hwnd();
+            if (ov) {
+                LONG ex = GetWindowLongW(ov, GWL_EXSTYLE);
+                if (g_show_menu)
+                    SetWindowLongW(ov, GWL_EXSTYLE, ex & ~WS_EX_TRANSPARENT);
+                else
+                    SetWindowLongW(ov, GWL_EXSTYLE, ex | WS_EX_TRANSPARENT);
+            }
         }
         insert_prev = insert_now;
 
-        // ── GOM update (every 500 ms is enough — game model ptr is stable) ───
+        // ── GOM update (500 ms is enough — GameModel ptr is stable) ──────────
         ULONGLONG now = GetTickCount64();
         if (now - last_gom_tick > 500) {
+            bool was_battle = bs.in_battle;
             GOM::get().update(bs);
             last_gom_tick = now;
+
+            // Log state changes (not every tick — only on transition)
+            if (bs.in_battle != was_battle) {
+                if (bs.in_battle)
+                    ConsoleHud::log_ok("Battle detected — GOM chain live");
+                else
+                    ConsoleHud::log_warn("Left battle / lobby");
+            }
         }
 
-        // ── Entity snapshot (every frame is fine — read-only RPM) ────────────
-        if (now - last_entity_tick > 16) { // ~60 Hz cap
+        // ── Entity snapshot (~60 Hz) ──────────────────────────────────────────
+        if (now - last_entity_tick > 16) {
             if (bs.in_battle) {
                 EntityReader::read_local_player(bs, local);
                 players  = EntityReader::read_all_players(bs, local.entity_id);
                 vehicles = EntityReader::read_all_vehicles(bs);
                 EntityReader::read_camera(bs, cam);
-                // Loot ESP: read all dropped bags, pre-sorted by distance
                 if (Config::get().loot_esp.enabled)
                     loots = EntityReader::read_all_loots(bs, local.position);
                 else
@@ -432,10 +474,21 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
                 players.clear();
                 vehicles.clear();
                 loots.clear();
-                local  = {};
-                cam    = {};
+                local = {};
+                cam   = {};
             }
             last_entity_tick = now;
+        }
+
+        // ── Throttled console frame log (every 5 s in battle) ────────────────
+        if (bs.in_battle && (now - last_log_tick > 5000)) {
+            char frame_buf[128];
+            snprintf(frame_buf, sizeof(frame_buf),
+                     "frame: %d players | %d vehicles | %d loots | local_valid=%d",
+                     (int)players.size(), (int)vehicles.size(),
+                     (int)loots.size(),   (int)local.is_valid);
+            ConsoleHud::log(frame_buf, ConsoleHud::COL_GRAY);
+            last_log_tick = now;
         }
 
         // ── Sync overlay window to game ───────────────────────────────────────
@@ -450,7 +503,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
         // Version gate banner
         if (!version_ok) {
             auto* dl = ImGui::GetBackgroundDrawList();
-            const char* msg = "[DEGRADED] Catalog version mismatch — all features disabled";
+            const char* msg = "[DEGRADED] Catalog version mismatch -- all features disabled";
             ImVec2 ts = ImGui::CalcTextSize(msg);
             int sw = Overlay::get().width();
             dl->AddRectFilled({0, 0}, {(float)sw, ts.y + 8.f}, IM_COL32(180,0,0,220));
@@ -458,11 +511,9 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
         }
 
         if (version_ok && bs.in_battle && local.is_valid) {
-            // Build view-projection matrix from camera
             Matrix4x4 vp;
             if (cam.is_valid) {
                 vp = view_matrix_from_quat(cam.position, cam.rotation);
-
                 esp_draw_players(players, local, cam, vp);
                 esp_draw_vehicles(vehicles, local, vp);
                 esp_draw_loots(loots, vp);
@@ -471,7 +522,6 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
             }
         }
 
-        // Status bar always drawn (shows active features + FPS)
         draw_status_bar(bs, local, Overlay::get().width());
 
         if (g_show_menu) draw_menu();
@@ -479,13 +529,19 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
         Overlay::get().end_frame();
 
         // ── Exit condition ────────────────────────────────────────────────────
-        if (GetAsyncKeyState(VK_END) & 0x8000) break;
-        // Also exit if game closes
-        if (!Memory::get().is_alive()) break;
+        if (GetAsyncKeyState(VK_END) & 0x8000) {
+            ConsoleHud::log_warn("END key pressed — shutting down...");
+            break;
+        }
+        if (!Memory::get().is_alive()) {
+            ConsoleHud::log_warn("Game process closed — shutting down...");
+            break;
+        }
     }
 
     aim_release_held();
     Config::get().save("config/default.json");
     Overlay::get().shutdown();
+    ConsoleHud::close_console();
     return 0;
 }

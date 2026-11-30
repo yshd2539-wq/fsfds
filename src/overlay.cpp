@@ -45,11 +45,9 @@ bool Overlay::init(HWND target_hwnd) {
     ImGui_ImplWin32_Init(hwnd_overlay_);
     ImGui_ImplDX11_Init(device_, context_);
 
-    // Load default font at DPI-aware size
-    float font_size = 14.0f * dpi_scale_;
+    // Load default font
     io.Fonts->AddFontDefault();
     io.FontGlobalScale = 1.0f;
-    (void)font_size;
 
     return true;
 }
@@ -84,7 +82,7 @@ bool Overlay::create_window(HWND target) {
         ClientToScreen(target, &origin);
         OffsetRect(&rc, origin.x, origin.y);
     } else {
-        // Fallback: primary monitor
+        // Fallback: primary monitor full resolution
         rc.right  = GetSystemMetrics(SM_CXSCREEN);
         rc.bottom = GetSystemMetrics(SM_CYSCREEN);
     }
@@ -101,6 +99,9 @@ bool Overlay::create_window(HWND target) {
     if (fn) { UINT x, y; fn(hmon, 0, &x, &y); dpi = x; }
     dpi_scale_ = static_cast<float>(dpi) / 96.f;
 
+    // WS_EX_LAYERED is required for DWM alpha compositing.
+    // WS_EX_TRANSPARENT = click-through (toggled when menu opens).
+    // WS_EX_NOACTIVATE  = never steals focus from the game.
     DWORD ex_style = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE;
     DWORD style    = WS_POPUP;
 
@@ -111,16 +112,32 @@ bool Overlay::create_window(HWND target) {
         nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!hwnd_overlay_) return false;
 
-    // Transparent layered: colorkey alpha=0 (fully transparent background)
-    SetLayeredWindowAttributes(hwnd_overlay_, 0, 0, LWA_ALPHA);
+    // ── Transparency via DWM alpha compositing ────────────────────────────────
+    // We DO NOT use SetLayeredWindowAttributes here.
+    // LWA_ALPHA=0 would erase the window entirely.
+    // LWA_COLORKEY would punch holes through any ImGui pixel that hits the keycolor.
+    //
+    // Instead we rely on:
+    //   1. DwmExtendFrameIntoClientArea({-1,-1,-1,-1}) → DWM owns the entire client
+    //      area and will alpha-blend our D3D11 output using its alpha channel.
+    //   2. D3D11 clear color {0,0,0,0} (alpha=0) → transparent background.
+    //   3. ImGui draws with alpha=1 → opaque UI elements on a see-through bg.
+    //
+    // This is the correct path for a D3D11 layered overlay. No colorkey needed.
+    //
+    // We still call SetLayeredWindowAttributes with LWA_ALPHA=255 so Windows
+    // accepts the layered style without blanking the window, then DWM takes over.
+    SetLayeredWindowAttributes(hwnd_overlay_, 0, 255, LWA_ALPHA);
 
-    // DWM: extend frame, no rounded corners (Windows 11)
+    // Let DWM composite our alpha channel across the full client area
     MARGINS m{-1,-1,-1,-1};
     DwmExtendFrameIntoClientArea(hwnd_overlay_, &m);
+
+    // Disable DWM NC rendering so it doesn't add its own chrome
     DWMNCRENDERINGPOLICY ncrp = DWMNCRP_DISABLED;
     DwmSetWindowAttribute(hwnd_overlay_, DWMWA_NCRENDERING_POLICY, &ncrp, sizeof(ncrp));
 
-    // Stream-proof initial state: exclude from capture
+    // Stream-proof: exclude from screen capture by default
     SetWindowDisplayAffinity(hwnd_overlay_, WDA_EXCLUDEFROMCAPTURE);
     stream_proof_ = true;
 
@@ -134,6 +151,7 @@ bool Overlay::create_device() {
     sd.BufferCount        = 2;
     sd.BufferDesc.Width   = static_cast<UINT>(width_);
     sd.BufferDesc.Height  = static_cast<UINT>(height_);
+    // R8G8B8A8_UNORM — alpha channel is used by DWM for compositing
     sd.BufferDesc.Format  = DXGI_FORMAT_R8G8B8A8_UNORM;
     sd.BufferDesc.RefreshRate.Numerator   = 0;
     sd.BufferDesc.RefreshRate.Denominator = 1;
@@ -142,6 +160,7 @@ bool Overlay::create_device() {
     sd.OutputWindow       = hwnd_overlay_;
     sd.SampleDesc.Count   = 1;
     sd.Windowed           = TRUE;
+    // DISCARD is fine here; FLIP_DISCARD requires DXGI 1.4 and complicates DWM
     sd.SwapEffect         = DXGI_SWAP_EFFECT_DISCARD;
 
     D3D_FEATURE_LEVEL feature_level;
@@ -209,9 +228,12 @@ void Overlay::sync_to_target() {
 bool Overlay::begin_frame() {
     if (!device_) return false;
 
-    // Pump overlay messages (non-blocking)
+    // Pump ALL pending messages — not just those for hwnd_overlay_.
+    // Some layered-window WM_ arrive on the thread queue with hwnd == nullptr;
+    // filtering to hwnd_overlay_ misses them and can freeze the overlay.
     MSG msg{};
-    while (PeekMessageW(&msg, hwnd_overlay_, 0, 0, PM_REMOVE)) {
+    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        if (msg.message == WM_QUIT) return false;
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
@@ -238,6 +260,7 @@ bool Overlay::begin_frame() {
 void Overlay::end_frame() {
     ImGui::Render();
 
+    // Alpha=0 background → DWM sees fully transparent where we don't draw
     float clear[4] = {0.f, 0.f, 0.f, 0.f};
     context_->OMSetRenderTargets(1, &rtv_, nullptr);
     context_->ClearRenderTargetView(rtv_, clear);
@@ -251,7 +274,9 @@ void Overlay::end_frame() {
 
 bool Overlay::is_active() const {
     HWND fg = GetForegroundWindow();
-    return fg == hwnd_target_ || fg == hwnd_overlay_;
+    // If hwnd_target_ is null (game window not found), still activate on overlay focus
+    return fg == hwnd_target_ || fg == hwnd_overlay_ ||
+           (hwnd_target_ == nullptr);
 }
 
 void Overlay::set_stream_proof(bool on) {

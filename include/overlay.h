@@ -34,6 +34,9 @@ public:
 
     bool ready() const { return device_ != nullptr; }
 
+    // Expose overlay HWND so callers can toggle WS_EX_TRANSPARENT on menu open
+    HWND hwnd() const { return hwnd_overlay_; }
+
 private:
     Overlay() = default;
     ~Overlay() { shutdown(); }
