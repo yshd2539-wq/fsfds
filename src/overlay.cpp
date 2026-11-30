@@ -274,9 +274,16 @@ void Overlay::end_frame() {
 
 bool Overlay::is_active() const {
     HWND fg = GetForegroundWindow();
-    // If hwnd_target_ is null (game window not found), still activate on overlay focus
-    return fg == hwnd_target_ || fg == hwnd_overlay_ ||
-           (hwnd_target_ == nullptr);
+    if (fg == hwnd_overlay_) return true;
+    if (hwnd_target_ && fg == hwnd_target_) return true;
+    // If game window not found at init, check by class name as fallback
+    if (!hwnd_target_) {
+        HWND game = FindWindowW(L"UnityWndClass", nullptr);
+        if (game && fg == game) return true;
+        // No target found at all — allow aim so user can test
+        return true;
+    }
+    return false;
 }
 
 void Overlay::set_stream_proof(bool on) {

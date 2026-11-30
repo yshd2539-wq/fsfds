@@ -130,6 +130,8 @@ uintptr_t GOM::scan_for_game_model_ptr() {
 }
 
 bool GOM::find_game_model() {
+    // Idempotent: if already found, return immediately without re-scanning
+    if (game_model_ptr_va_) return true;
     game_model_ptr_va_ = scan_for_game_model_ptr();
     if (!game_model_ptr_va_) return false;
     Resolver::get().set_game_model_va(game_model_ptr_va_);
@@ -170,18 +172,21 @@ bool GOM::update(BattleState& out) {
     if (!mem.read(battle_model + offsets::BM_VEHICLES_MODEL, vehicles) || !vehicles) return false;
     out.vehicles_client = vehicles;
 
-    // BattleModel → BattleCameraModel
+    // BattleModel → BattleCameraModel (may be null in freeroam — not fatal)
     uintptr_t camera = 0;
-    if (!mem.read(battle_model + offsets::BM_BATTLE_CAMERA, camera) || !camera) return false;
-    out.battle_camera = camera;
+    mem.read(battle_model + offsets::BM_BATTLE_CAMERA, camera);
+    out.battle_camera = camera; // 0 = no camera data, cam.is_valid stays false
 
-    // BattleEntitiesModel → local PlayerEntityModel
+    // BattleEntitiesModel → local PlayerEntityModel (may be null in freeroam)
     uintptr_t local_player = 0;
-    if (!mem.read(battle_entities + offsets::BEM_PLAYER, local_player) || !local_player) return false;
+    mem.read(battle_entities + offsets::BEM_PLAYER, local_player);
     out.local_player = local_player;
 
-    out.in_battle = true;
-    return true;
+    // in_battle = true only when ALL pointers resolved and local player exists.
+    // world_entities being valid is enough to draw ESP in freeroam even if
+    // in_battle is false — main.cpp checks world_entities directly.
+    out.in_battle = (camera != 0 && local_player != 0);
+    return true; // return true = chain is live, even if not in full battle
 }
 
 bool GOM::read_camera(Vec3& pos, Quat& rot) const {

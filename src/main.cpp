@@ -408,6 +408,18 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     apply_dark_style();
     Overlay::get().set_stream_proof(Config::get().overlay.stream_proof);
 
+    // ── GOM: scan for GameModel static field ─────────────────────────────────
+    // MUST be called once after memory init. Without this, game_model_ptr_va_=0
+    // and GOM::update() returns false immediately on every tick.
+    ConsoleHud::log("Scanning GameAssembly for GameModel TypeInfo...", ConsoleHud::COL_YELLOW);
+    if (GOM::get().find_game_model()) {
+        ConsoleHud::log_ok("GameModel static field found -- GOM chain ready");
+    } else {
+        ConsoleHud::log_warn("GameModel not found (lobby/loading? will retry each tick)");
+        // Not fatal -- GOM::update() will return false until in battle.
+        // find_game_model is re-tried below in the GOM tick when ptr is still 0.
+    }
+
     ConsoleHud::separator();
     ConsoleHud::log_info("Running. INSERT = toggle menu | END = exit");
     ConsoleHud::log_info("Waiting for battle to start...");
@@ -431,14 +443,27 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
         bool insert_now = (GetAsyncKeyState(Config::get().overlay.hotkey_menu) & 0x8000) != 0;
         if (insert_now && !insert_prev) {
             g_show_menu = !g_show_menu;
-            // Toggle click-through: when menu is open, allow mouse clicks
             HWND ov = Overlay::get().hwnd();
             if (ov) {
                 LONG ex = GetWindowLongW(ov, GWL_EXSTYLE);
-                if (g_show_menu)
-                    SetWindowLongW(ov, GWL_EXSTYLE, ex & ~WS_EX_TRANSPARENT);
-                else
-                    SetWindowLongW(ov, GWL_EXSTYLE, ex | WS_EX_TRANSPARENT);
+                if (g_show_menu) {
+                    // Menu open: allow mouse clicks on overlay + let it receive input
+                    // Remove WS_EX_TRANSPARENT (click-through) and WS_EX_NOACTIVATE
+                    // so ImGui receives mouse events properly.
+                    ex &= ~WS_EX_TRANSPARENT;
+                    ex &= ~WS_EX_NOACTIVATE;
+                    SetWindowLongW(ov, GWL_EXSTYLE, ex);
+                    SetForegroundWindow(ov);
+                } else {
+                    // Menu closed: restore click-through and no-activate
+                    ex |= WS_EX_TRANSPARENT;
+                    ex |= WS_EX_NOACTIVATE;
+                    SetWindowLongW(ov, GWL_EXSTYLE, ex);
+                    // Give focus back to the game window
+                    HWND game = FindWindowW(nullptr, L"ROB RUN");
+                    if (!game) game = FindWindowW(L"UnityWndClass", nullptr);
+                    if (game) SetForegroundWindow(game);
+                }
             }
         }
         insert_prev = insert_now;
@@ -447,6 +472,9 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
         ULONGLONG now = GetTickCount64();
         if (now - last_gom_tick > 500) {
             bool was_battle = bs.in_battle;
+            // If find_game_model() failed at startup (loading/lobby), retry now
+            // find_game_model() is cheap when already found (cached ptr != 0)
+            if (!bs.game_model) GOM::get().find_game_model();
             GOM::get().update(bs);
             last_gom_tick = now;
 
@@ -460,13 +488,15 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
         }
 
         // ── Entity snapshot (~60 Hz) ──────────────────────────────────────────
+        // Read entities whenever GOM chain is live (world_entities != 0),
+        // even in freeroam/lobby — 'in_battle' is false there but entities exist.
         if (now - last_entity_tick > 16) {
-            if (bs.in_battle) {
+            if (bs.world_entities || bs.in_battle) {
                 EntityReader::read_local_player(bs, local);
                 players  = EntityReader::read_all_players(bs, local.entity_id);
                 vehicles = EntityReader::read_all_vehicles(bs);
                 EntityReader::read_camera(bs, cam);
-                if (Config::get().loot_esp.enabled)
+                if (bs.in_battle && Config::get().loot_esp.enabled)
                     loots = EntityReader::read_all_loots(bs, local.position);
                 else
                     loots.clear();
@@ -510,16 +540,17 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
             dl->AddText({(sw - ts.x)*0.5f, 4.f}, IM_COL32_WHITE, msg);
         }
 
-        if (version_ok && bs.in_battle && local.is_valid) {
-            Matrix4x4 vp;
-            if (cam.is_valid) {
-                vp = view_matrix_from_quat(cam.position, cam.rotation);
-                esp_draw_players(players, local, cam, vp);
-                esp_draw_vehicles(vehicles, local, vp);
-                esp_draw_loots(loots, vp);
-                radar_draw(players, vehicles, local, cam);
-                aim_update(players, local, cam);
-            }
+        // Draw ESP whenever we have a valid camera + local player,
+        // regardless of in_battle flag — covers freeroam/lobby too.
+        bool can_draw = version_ok && local.is_valid && cam.is_valid;
+        if (can_draw) {
+            Matrix4x4 vp = view_matrix_from_quat(cam.position, cam.rotation);
+            esp_draw_players(players, local, cam, vp);
+            esp_draw_vehicles(vehicles, local, vp);
+            if (bs.in_battle)
+                esp_draw_loots(loots, vp); // loot only exists in battle
+            radar_draw(players, vehicles, local, cam);
+            aim_update(players, local, cam);
         }
 
         draw_status_bar(bs, local, Overlay::get().width());
