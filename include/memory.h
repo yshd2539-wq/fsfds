@@ -1,14 +1,17 @@
 #pragma once
-// winternl.h must come before Windows.h to expose NTSTATUS / NT_SUCCESS / NTAPI
-// without pulling in the full DDK. Define WIN32_NO_STATUS so that Windows.h
-// does not redefine NTSTATUS after us.
-#define WIN32_NO_STATUS
+// Include Windows.h first (gives us HANDLE, PVOID, SIZE_T, STILL_ACTIVE, etc.)
+// Then pull in winternl.h for NTSTATUS / NTAPI.
+// Do NOT use WIN32_NO_STATUS — it suppresses STILL_ACTIVE / STATUS_PENDING too.
 #include <Windows.h>
-#undef WIN32_NO_STATUS
 #include <winternl.h>
-// NT_SUCCESS is not in winternl.h on all SDKs — define it ourselves if missing.
+// NT_SUCCESS is defined in winternl.h but guard anyway for SDK variations.
 #ifndef NT_SUCCESS
 #  define NT_SUCCESS(Status) (((NTSTATUS)(Status)) >= 0)
+#endif
+// NtReadVirtualMemory is in winternl.h but only as an opaque forward on some
+// SDK versions. We re-declare its prototype ourselves to be safe.
+#ifdef NtReadVirtualMemory
+#  undef NtReadVirtualMemory
 #endif
 #include <TlHelp32.h>
 #include <cstdint>

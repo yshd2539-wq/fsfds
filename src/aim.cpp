@@ -65,7 +65,6 @@ static Vec2 world_to_aim_delta(Vec3 target_w, Vec3 cam_pos, Quat cam_rot,
     // Screen pixel per unit tangent
     float fov_v_rad = fov_v_deg * DEG2RAD;
     float half_h    = (float)sh * 0.5f;
-    float half_w    = (float)sw * 0.5f;
     float scale_y   = half_h / std::tanf(fov_v_rad * 0.5f);
     float scale_x   = scale_y; // square pixels assumed
 
@@ -84,7 +83,7 @@ static bool in_fov(Vec2 pixel_delta, float fov_px) {
 static constexpr float CAMERA_FOV_DEG = 60.f; // [UNCALIBRATED] — read from game ideally
 
 void aim_update(const std::vector<PlayerData>& players,
-                const PlayerData& local,
+                const PlayerData& /*local*/,
                 const CameraData& cam)
 {
     auto& cfg = Config::get().aim;

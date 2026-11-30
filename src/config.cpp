@@ -5,9 +5,6 @@
 using json = nlohmann::json;
 
 // ── RGBA helpers ─────────────────────────────────────────────────────────────
-static void to_json(json& j, const ColourRGBA& c) {
-    j = json::array({c.r, c.g, c.b, c.a});
-}
 static void from_json(const json& j, ColourRGBA& c) {
     if (j.is_array() && j.size() == 4) {
         c.r = j[0]; c.g = j[1]; c.b = j[2]; c.a = j[3];

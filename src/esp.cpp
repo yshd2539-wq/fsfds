@@ -73,7 +73,7 @@ static void draw_skeleton(ImDrawList* dl, Vec2 head_s, Vec2 feet_s, ImU32 col) {
 // ── Player ESP ────────────────────────────────────────────────────────────────
 void esp_draw_players(const std::vector<PlayerData>& players,
                       const PlayerData& local,
-                      const CameraData& cam,
+                      const CameraData& /*cam*/,
                       const Matrix4x4& view_proj)
 {
     auto& cfg = Config::get().esp;
